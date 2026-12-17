@@ -1,0 +1,63 @@
+package dev.skyfall
+
+import dev.skyfall.core.AgentAction
+import dev.skyfall.core.UiNode
+import dev.skyfall.core.WriteActionSafeguard
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WriteActionSafeguardTest {
+    private val nodes = listOf(
+        node(1, "Send"),
+        node(2, "Delete"),
+        node(3, "Pay now"),
+        node(4, "Confirm"),
+        node(5, "Submit"),
+        node(6, "Send message"),
+        node(7, "Settings"),
+        node(8, "Submitted"),
+        node(9, "paypal"),
+        node(10, "Search", editable = true),
+    )
+
+    @Test
+    fun typingAlwaysWaits() {
+        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, "hello"), nodes))
+        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, ""), nodes))
+    }
+
+    @Test
+    fun destructiveLabelsWaitAndOrdinaryTapsDoNot() {
+        listOf(1, 2, 3, 4, 5, 6).forEach { id ->
+            assertTrue("node $id", WriteActionSafeguard.requiresConfirm(AgentAction.Tap(id), nodes))
+        }
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(7), nodes))
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(8), nodes))
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(9), nodes))
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(99), nodes))
+    }
+
+    @Test
+    fun navigationDoesNotWait() {
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Back, nodes))
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Scroll("down"), nodes))
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.OpenApp("Settings"), nodes))
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Answer("hello"), nodes))
+    }
+
+    @Test
+    fun matchesLabelsCaseInsensitively() {
+        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(1), listOf(node(1, "SEND"))))
+    }
+
+    private fun node(id: Int, text: String, editable: Boolean = false) = UiNode(
+        id = id,
+        className = "Button",
+        text = text,
+        contentDescription = "",
+        clickable = true,
+        editable = editable,
+        scrollable = false,
+    )
+}

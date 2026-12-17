@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Skyfall</string>
+    <string name="accessibility_description">Skyfall reads the screen you are looking at and performs the taps, scrolls, and app launches you ask for by voice. It waits five seconds before typing or tapping Send, Delete, Pay, Confirm, or Submit, and Cancel on the status pill stops that action.</string>
+</resources>
