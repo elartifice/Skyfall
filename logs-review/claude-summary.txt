@@ -1,0 +1,78 @@
+name: claude
+branch: review/claude-fable
+model: claude-fable-5-2 (alias fable), effort xhigh
+start: Fri Dec 18 19:09:15 CET 2026
+end: Fri Dec 18 20:19:20 CET 2026
+run_seconds: 4205
+cli exit line: EXIT_CODE=0
+current branch: review/claude-fable
+REVIEW.md present: yes
+=== gradle ./gradlew testDebugUnitTest assembleDebug ===
+gradle exit: 0
+BUILD SUCCESSFUL in 4s
+e48e046 Add REVIEW.md: root causes, changes, results, model advice, risks.
+a5310fe Describe the new pipeline in the README and the spec.
+77a2a36 Shrink the idle pill to a dot.
+9974cc2 Replace the one-shot router with a parse, look, act loop.
+38ea279 Start the microphone without bringing Skyfall to the front.
+072c2dc Keep listening through recognizer errors.
+b7b02b4 Keep the screen clear of the status bar and the cutout.
+ README.md                                          |  88 +++--
+ REVIEW.md                                          | 357 ++++++++++++++++++
+ SPEC.md                                            | 119 +++---
+ app/src/main/assets/screens/clock_alarms.tree      |  40 +++
+ app/src/main/assets/screens/settings_home.tree     |  36 ++
+ app/src/main/assets/screens/whatsapp_chat.tree     |  27 ++
+ .../main/assets/screens/whatsapp_chat_draft.tree   |  26 ++
+ app/src/main/assets/screens/whatsapp_chats.tree    |  55 +++
+ app/src/main/assets/screens/x_compose.tree         |  17 +
+ app/src/main/assets/screens/x_home.tree            |  37 ++
+ .../main/java/dev/skyfall/access/OverlayPill.kt    |   4 +
+ .../skyfall/access/SkyfallAccessibilityService.kt  | 171 +++++++--
+ .../main/java/dev/skyfall/agent/SkyfallAgent.kt    | 398 ++++++++++++++-------
+ app/src/main/java/dev/skyfall/core/AppIndex.kt     |  40 +++
+ .../main/java/dev/skyfall/core/CommandParser.kt    | 252 +++++++++++++
+ app/src/main/java/dev/skyfall/core/FastPath.kt     | 148 --------
+ app/src/main/java/dev/skyfall/core/LogExport.kt    |  25 +-
+ app/src/main/java/dev/skyfall/core/ModelBench.kt   | 124 +++++++
+ app/src/main/java/dev/skyfall/core/ModelFormat.kt  | 378 +++++++++++++++++++
+ app/src/main/java/dev/skyfall/core/Models.kt       | 162 +++++++--
+ app/src/main/java/dev/skyfall/core/NodeMatcher.kt  | 103 ++++++
+ app/src/main/java/dev/skyfall/core/Resolver.kt     | 114 ++++++
+ app/src/main/java/dev/skyfall/core/RouterPrompt.kt |  23 --
+ app/src/main/java/dev/skyfall/core/RoutingText.kt  |  23 +-
+ app/src/main/java/dev/skyfall/core/StandardEval.kt | 128 ++-----
+ app/src/main/java/dev/skyfall/core/StepPhrase.kt   |   7 +-
+ .../main/java/dev/skyfall/core/ToolCallParser.kt   | 290 ---------------
+ app/src/main/java/dev/skyfall/core/TreeText.kt     | 192 ++++++++++
+ .../main/java/dev/skyfall/core/UiTreeCompactor.kt  | 176 +++++----
+ app/src/main/java/dev/skyfall/core/VoiceLoop.kt    |  39 ++
+ app/src/main/java/dev/skyfall/core/Words.kt        |  68 ++++
+ .../java/dev/skyfall/core/WriteActionSafeguard.kt  |  49 ++-
+ .../main/java/dev/skyfall/model/LiteRtLmBackend.kt | 290 +++++++--------
+ .../main/java/dev/skyfall/prefs/SkyfallPrefs.kt    |  11 +
+ .../java/dev/skyfall/runtime/SkyfallRuntime.kt     | 194 +++++++---
+ app/src/main/java/dev/skyfall/ui/MainActivity.kt   |   4 +
+ app/src/main/java/dev/skyfall/ui/SettingsScreen.kt |  25 +-
+ app/src/main/java/dev/skyfall/ui/SkyfallScreen.kt  |  17 +-
+ app/src/main/java/dev/skyfall/ui/UiGallery.kt      |   4 +-
+ .../java/dev/skyfall/voice/ListeningService.kt     |  25 +-
+ .../main/java/dev/skyfall/voice/SkyfallVoice.kt    |  44 ++-
+ app/src/main/res/values-es/strings.xml             |   8 +-
+ app/src/main/res/values/strings.xml                |   8 +-
+ app/src/test/java/dev/skyfall/AgentRoutingTest.kt  | 290 ---------------
+ app/src/test/java/dev/skyfall/AgentTest.kt         | 176 +++++++++
+ app/src/test/java/dev/skyfall/CommandParserTest.kt | 159 ++++++++
+ app/src/test/java/dev/skyfall/FastPathTest.kt      | 127 -------
+ app/src/test/java/dev/skyfall/ModelBenchTest.kt    | 104 ++++++
+ app/src/test/java/dev/skyfall/ModelFormatTest.kt   | 251 +++++++++++++
+ app/src/test/java/dev/skyfall/NodeMatcherTest.kt   | 137 +++++++
+ app/src/test/java/dev/skyfall/PresentationTest.kt  |  15 +-
+ app/src/test/java/dev/skyfall/ReplayTest.kt        | 284 +++++++++++++++
+ app/src/test/java/dev/skyfall/TestSupport.kt       | 195 ++++++++++
+ .../test/java/dev/skyfall/ToolCallParserTest.kt    |  98 -----
+ app/src/test/java/dev/skyfall/TreeTextTest.kt      | 127 +++++++
+ .../test/java/dev/skyfall/UiTreeCompactorTest.kt   | 258 ++++++-------
+ app/src/test/java/dev/skyfall/VoiceLoopTest.kt     |  56 +++
+ .../java/dev/skyfall/WriteActionSafeguardTest.kt   | 108 ++++--
+ 58 files changed, 4853 insertions(+), 1878 deletions(-)
