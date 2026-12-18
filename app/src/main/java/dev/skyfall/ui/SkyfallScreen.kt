@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,10 @@ fun SkyfallScreen() {
     var page by remember { mutableStateOf(Page.Control) }
     var accessOn by remember { mutableStateOf(runtime.accessibilityEnabled()) }
     var command by remember { mutableStateOf("") }
+    val seeded by MainActivity.pendingCommand
+    LaunchedEffect(seeded) {
+        if (seeded.isNotBlank()) command = seeded
+    }
     var listening by remember { mutableStateOf(false) }
     val status by runtime.modelStatus.collectAsState()
     val runs by runtime.runs.collectAsState()
@@ -170,6 +175,21 @@ private fun ControlPage(
     onRun: () -> Unit,
 ) {
     val runtime = SkyfallApp.from(LocalContext.current).runtime
+    Section(title = "Command") {
+        OutlinedTextField(
+            value = command,
+            onValueChange = onCommand,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Say or type a command") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { if (!busy) onRun() }),
+            minLines = 2,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onVoice) { Text(if (listening) "Stop voice" else "Voice") }
+            Button(onClick = onRun, enabled = !busy && command.isNotBlank()) { Text(if (busy) "Running" else "Run") }
+        }
+    }
     Section(title = "Accessibility") {
         Text(if (accessOn) "On" else "Off", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
@@ -194,21 +214,6 @@ private fun ControlPage(
         )
     }
     VisionFields(runtime.prefs)
-    Section(title = "Command") {
-        OutlinedTextField(
-            value = command,
-            onValueChange = onCommand,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Say or type a command") },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { if (!busy) onRun() }),
-            minLines = 2,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onVoice) { Text(if (listening) "Stop voice" else "Voice") }
-            Button(onClick = onRun, enabled = !busy && command.isNotBlank()) { Text(if (busy) "Running" else "Run") }
-        }
-    }
 }
 
 @Composable

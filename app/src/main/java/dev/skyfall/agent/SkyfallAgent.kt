@@ -42,7 +42,7 @@ class SkyfallAgent(
             }
             steps += step
             if (!step.executed) break
-            if (settle && step.tool == "openApp" && index < clauses.lastIndex) {
+            if (settle && index < clauses.lastIndex) {
                 awaitNextClause(clauses[index + 1])
             }
         }
@@ -50,11 +50,13 @@ class SkyfallAgent(
     }
 
     private suspend fun awaitNextClause(nextClause: String) {
-        val deadline = System.currentTimeMillis() + StandardEval.FAST_PATH_BUDGET_MS
+        // Not part of the 2s fast-path budget. Slow screens (Clock, Settings)
+        // need a moment before the next tap is in the tree.
+        val deadline = System.currentTimeMillis() + 6_000L
         while (System.currentTimeMillis() < deadline) {
             if (signals.stopped()) return
             if (FastPath.match(nextClause, port.captureTree()) != null) return
-            delay(150)
+            delay(200)
         }
     }
 

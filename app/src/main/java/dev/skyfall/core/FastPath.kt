@@ -114,7 +114,7 @@ object FastPath {
         val winners = hits.filter { it.quality == top }
         val distinctIds = winners.map { it.node.id }.distinct()
         if (distinctIds.size > 1 && top < 100) return null
-        return winners.first().node
+        return winners.maxBy { if (it.node.clickable || it.node.editable) 1 else 0 }.node
     }
 
     private fun stripAppFluff(name: String): String {
