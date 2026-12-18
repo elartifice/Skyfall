@@ -32,7 +32,7 @@ class UiTreeCompactorTest {
     }
 
     @Test
-    fun pixelClockCopiesAHiddenAlarmLabelOntoTheTab() {
+    fun pixelClockUsesVisibleLabelInsteadOfHiddenSibling() {
         val tab = RawNode(
             className = "com.google.android.material.navigation.NavigationBarItemView",
             text = "",
@@ -62,7 +62,7 @@ class UiTreeCompactorTest {
         )
         val nodes = UiTreeCompactor.compact(tab)
         assertEquals(1, nodes.size)
-        assertEquals("ALARM", nodes[0].text)
+        assertEquals("Alarm", nodes[0].text)
         assertTrue(nodes[0].clickable)
     }
 

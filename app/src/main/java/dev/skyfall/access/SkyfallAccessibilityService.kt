@@ -13,8 +13,9 @@ import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.skyfall.SkyfallApp
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.os.Build
 import android.graphics.Rect
 import dev.skyfall.core.AgentAction
 import dev.skyfall.core.AppHints
@@ -27,6 +28,7 @@ import dev.skyfall.core.ScreenHeader
 import dev.skyfall.core.ScreenSnap
 import dev.skyfall.core.UiNode
 import dev.skyfall.core.UiTreeCompactor
+import dev.skyfall.core.WriteActionSafeguard
 import dev.skyfall.runtime.SkyfallRuntime
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
@@ -35,6 +37,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 class SkyfallAccessibilityService : AccessibilityService() {
     private var liveKeys = mapOf<Int, AccessibilityNodeInfo>()
     private var connected = false
+    private var observedWindow: Int? = null
+    private var protectedWindow = false
     private val main = Handler(Looper.getMainLooper())
     private var awaitedPackage: String? = null
     private var awaitedUntilMs = 0L
@@ -91,8 +95,12 @@ class SkyfallAccessibilityService : AccessibilityService() {
     }
 
     fun captureTree(): List<UiNode> {
-        val root = pickRoot() ?: return emptyList()
         releaseLive()
+        observedWindow = null
+        protectedWindow = false
+        // Discard cached descendants from before the app transition or cancel window.
+        if (Build.VERSION.SDK_INT >= 33) clearCache()
+        val root = pickRoot() ?: return emptyList()
         val bag = HashMap<Int, AccessibilityNodeInfo>()
         val raw = try {
             walk(root, bag, depth = 0)
@@ -106,6 +114,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
         bag.keys.filter { it !in used }.forEach { key ->
             runCatching { bag.remove(key)?.recycle() }
         }
+        observedWindow = root.windowId
         liveKeys = bag
         return nodes
     }
@@ -113,7 +122,9 @@ class SkyfallAccessibilityService : AccessibilityService() {
     fun perform(action: AgentAction, nodes: List<UiNode>): ExecResult {
         val (ready, tree) = if (action is AgentAction.Tap || action is AgentAction.Type) {
             val fresh = captureTree()
-            NodeRebind.align(action, nodes, fresh) to fresh
+            val same = NodeRebind.align(action, nodes, fresh)
+                ?: return ExecResult(false, "The screen or draft changed. Please try again.")
+            same to fresh
         } else {
             action to nodes
         }
@@ -126,6 +137,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
                 ExecResult(ok, if (ok) "back" else "back failed")
             }
             is AgentAction.OpenApp -> openApp(ready.name)
+            is AgentAction.OpenPage -> openPage(ready.page)
             is AgentAction.OpenSettings -> openSettings(ready.intentAction)
             is AgentAction.Answer -> ExecResult(ready.text.isNotBlank(), ready.text)
             is AgentAction.Done -> ExecResult(true, "done")
@@ -137,20 +149,26 @@ class SkyfallAccessibilityService : AccessibilityService() {
     }
 
     suspend fun captureJpeg(): ByteArray? = suspendCancellableCoroutine { continuation ->
-        takeScreenshot(
-            Display.DEFAULT_DISPLAY,
-            mainExecutor,
-            object : TakeScreenshotCallback {
-                override fun onSuccess(screenshot: ScreenshotResult) {
-                    val bytes = runCatching { encode(screenshot) }.getOrNull()
-                    if (continuation.isActive) continuation.resume(bytes)
-                }
+        val root = pickRoot()
+        val target = root?.windowId
+        val own = root?.packageName?.toString() == packageName
+        if (target == null || target != observedWindow || own || protectedWindow || root.isPassword ||
+            liveKeys.values.any { it.windowId != target || it.isPassword }) {
+            continuation.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        val callback = object : TakeScreenshotCallback {
+            override fun onSuccess(screenshot: ScreenshotResult) {
+                val bytes = runCatching { encode(screenshot) }.getOrNull()
+                if (continuation.isActive) continuation.resume(bytes)
+            }
 
-                override fun onFailure(errorCode: Int) {
-                    if (continuation.isActive) continuation.resume(null)
-                }
-            },
-        )
+            override fun onFailure(errorCode: Int) {
+                if (continuation.isActive) continuation.resume(null)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(target, mainExecutor, callback)
+        else takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, callback)
     }
 
     private fun tap(action: AgentAction.Tap, nodes: List<UiNode>): ExecResult {
@@ -158,17 +176,28 @@ class SkyfallAccessibilityService : AccessibilityService() {
             ?: return ExecResult(false, "node ${action.nodeId} is not in the tree")
         val handle = liveKeys[node.sourceKey]
             ?: return ExecResult(false, "node ${action.nodeId} is gone")
+        if (!handle.isEnabled || !handle.isVisibleToUser) return ExecResult(false, "That control isn't available.")
+        if (node.selected && node.role == "tab") return ExecResult(true, node.label)
         if (clickNode(handle)) return ExecResult(true, node.label)
-        if (sendLabel(node) && pressIme()) return ExecResult(true, node.label)
+        if (node.clickable || WriteActionSafeguard.requiresConfirm(action, nodes)) {
+            return ExecResult(false, "The app did not accept that tap.")
+        }
         // Clock's "ALARM" label is a non-clickable child of the tab.
         var parent = handle.parent
         var hops = 0
         while (parent != null && hops++ < 8) {
-            val clicked = clickNode(parent)
-            val next = if (clicked) null else parent.parent
-            runCatching { parent.recycle() }
-            if (clicked) return ExecResult(true, node.label)
-            parent = next
+            val ancestor = parent
+            if (ancestor.isClickable) {
+                val control = nodes.singleOrNull { liveKeys[it.sourceKey] == ancestor }
+                val allowed = control != null && control.enabled && control.clickable &&
+                    !WriteActionSafeguard.requiresConfirm(AgentAction.Tap(control.id), nodes) &&
+                    !WriteActionSafeguard.isPayment(control)
+                val clicked = allowed && ancestor.isVisibleToUser && clickNode(ancestor)
+                runCatching { ancestor.recycle() }
+                return ExecResult(clicked, if (clicked) node.label else "I couldn't verify that control.")
+            }
+            parent = ancestor.parent
+            runCatching { ancestor.recycle() }
         }
         return ExecResult(false, "tap failed: ${node.label}")
     }
@@ -177,68 +206,23 @@ class SkyfallAccessibilityService : AccessibilityService() {
         runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
 
     private fun type(action: AgentAction.Type, nodes: List<UiNode>): ExecResult {
-        val hinted = nodes.firstOrNull { it.id == action.nodeId }
-        val handle = hinted?.let { liveKeys[it.sourceKey] }
-            ?: focusedEditable()
-            ?: return ExecResult(false, "no editable field")
-        if (writeText(handle, action.text)) return ExecResult(true, action.text)
-        val focused = focusedEditable()
-        if (focused != null && focused !== handle && writeText(focused, action.text)) {
-            return ExecResult(true, action.text)
+        val target = nodes.singleOrNull { it.id == action.nodeId && it.editable }
+        val handle = target?.let { liveKeys[it.sourceKey] }
+            ?: return ExecResult(false, "The text field is no longer available.")
+        if (handle.isPassword || !handle.isEnabled || !handle.isVisibleToUser) {
+            return ExecResult(false, "I can't write in that field.")
         }
-        return ExecResult(false, "type failed")
-    }
-
-    private fun writeText(node: AccessibilityNodeInfo, text: String): Boolean {
-        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!handle.isFocused) handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.text)
         }
-        if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) && landed(node, text)) {
-            return true
-        }
-        return paste(node, text)
+        // Never paste again after a delayed response, or type into another focused field.
+        val accepted = handle.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!accepted) return ExecResult(false, "This app didn't accept text in that field.")
+        if (handle.refresh() && handle.text?.toString() == action.text) return ExecResult(true, action.text)
+        // The agent rechecks delayed text updates on a fresh tree without blocking the main thread.
+        return ExecResult(false, "Waiting for draft readback", pendingReadback = true)
     }
-
-    private fun landed(node: AccessibilityNodeInfo, text: String): Boolean {
-        node.refresh()
-        val shown = node.text?.toString().orEmpty()
-        if (shown.isEmpty()) return true
-        return text.isEmpty() || shown.contains(text)
-    }
-
-    private fun paste(node: AccessibilityNodeInfo, text: String): Boolean {
-        val clipboard = getSystemService(ClipboardManager::class.java) ?: return false
-        val previous = clipboard.primaryClip
-        clipboard.setPrimaryClip(ClipData.newPlainText("skyfall", text))
-        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        val ok = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-        if (previous != null) clipboard.setPrimaryClip(previous) else clipboard.clearPrimaryClip()
-        return ok && landed(node, text)
-    }
-
-    private fun focusedEditable(): AccessibilityNodeInfo? {
-        val root = pickRoot() ?: return null
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focused != null && focused.isEditable) {
-            if (focused !== root) runCatching { root.recycle() }
-            return focused
-        }
-        focused?.let { runCatching { it.recycle() } }
-        runCatching { root.recycle() }
-        return null
-    }
-
-    private fun pressIme(): Boolean {
-        val focused = focusedEditable() ?: return false
-        return runCatching {
-            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-        }.getOrDefault(false)
-    }
-
-    private fun sendLabel(node: UiNode): Boolean =
-        Regex("""\bsend\b""", RegexOption.IGNORE_CASE).containsMatchIn(node.label)
 
     private fun scroll(action: AgentAction.Scroll): ExecResult {
         val forward = action.direction != "up"
@@ -265,15 +249,28 @@ class SkyfallAccessibilityService : AccessibilityService() {
         return ExecResult(ok, if (ok) action.direction else "scroll failed")
     }
 
+    private fun openPage(page: AgentAction.Page): ExecResult {
+        val intent = when (page) {
+            AgentAction.Page.ALARMS -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
+            AgentAction.Page.EVENT -> Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+        }
+        return try {
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ExecResult(true, page.title)
+        } catch (_: RuntimeException) {
+            ExecResult(false, "No app could open that screen.")
+        }
+    }
+
     private fun openApp(name: String): ExecResult {
         val query = name.trim()
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val matches = packageManager.queryIntentActivities(main, 0)
         val exactPackage = matches.firstOrNull { it.activityInfo.packageName.equals(query, ignoreCase = true) }
         val exactLabel = matches.firstOrNull { it.loadLabel(packageManager).toString().equals(query, ignoreCase = true) }
-        val contained = matches
-            .filter { it.loadLabel(packageManager).toString().contains(query, ignoreCase = true) }
-            .minByOrNull { it.loadLabel(packageManager).length }
+        val contained = matches.singleOrNull {
+            query.length >= 3 && it.loadLabel(packageManager).toString().contains(query, ignoreCase = true)
+        }
         val chosen = exactPackage ?: exactLabel ?: contained
             ?: return ExecResult(false, "no app named $query")
         val launch = Intent(Intent.ACTION_MAIN).apply {
@@ -286,7 +283,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
             noteOpened(chosen.activityInfo.packageName)
             ExecResult(true, chosen.loadLabel(packageManager).toString())
         } catch (error: Throwable) {
-            ExecResult(false, error.message ?: "open failed")
+            ExecResult(false, "Could not open that app.")
         }
     }
 
@@ -296,7 +293,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
             startActivity(launch)
             ExecResult(true, intentAction)
         } catch (error: Throwable) {
-            ExecResult(false, error.message ?: "settings intent failed")
+            ExecResult(false, "Could not open those settings.")
         }
     }
 
@@ -315,54 +312,44 @@ class SkyfallAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * The status pill keeps focus, so [rootInActiveWindow] stays on Skyfall after
-     * openApp. Read the application window, and for a few seconds after openApp
-     * wait for that package instead of walking our own tree.
+     * A non-focusable tooltip can be an application window above Clock or a composer.
+     * Read the window receiving input, even when the tooltip belongs to the same app.
+     * A focused dialog still takes precedence over its underlying activity.
      */
     private fun pickRoot(): AccessibilityNodeInfo? {
-        val own = packageName.orEmpty()
         val waitingFor = awaitedPkg()
-        val listed = runCatching { windows }.getOrNull().orEmpty()
-            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-            .sortedByDescending { it.layer }
-        data class Opened(val root: AccessibilityNodeInfo, val pkg: String)
-        val opened = ArrayList<Opened>()
-        for (window in listed) {
-            // Rooting our own window is slow, and it cannot contain the app we just opened.
-            if (waitingFor != null && window.title?.toString() == getString(dev.skyfall.R.string.app_name)) continue
-            val root = window.root ?: continue
-            val pkg = root.packageName?.toString().orEmpty()
-            if (pkg.isEmpty() || (waitingFor != null && pkg == own)) {
-                runCatching { root.recycle() }
-                continue
-            }
-            opened += Opened(root, pkg)
-        }
-        val wanted = waitingFor?.let { pkg -> opened.firstOrNull { it.pkg == pkg } }
-        val top = opened.firstOrNull()
-        val chosen = when {
-            wanted != null -> wanted
-            waitingFor != null -> null
-            else -> top
-        }
-        opened.forEach { if (it.root !== chosen?.root) runCatching { it.root.recycle() } }
-        if (chosen != null) return chosen.root
-        if (waitingFor != null) return null
-        return rootInActiveWindow
+        val applications = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val foreground = applications.maxWithOrNull(
+            compareBy<AccessibilityWindowInfo>({ it.isFocused }, { it.isActive }, { it.layer }),
+        )
+        val root = if (foreground == null) rootInActiveWindow else foreground.root
+        if (root == null || root.packageName.isNullOrBlank()) return null
+        if (waitingFor != null && root.packageName.toString() != waitingFor) return null
+        awaitedPackage = null
+        return root
     }
 
     private fun walk(info: AccessibilityNodeInfo, bag: MutableMap<Int, AccessibilityNodeInfo>, depth: Int): RawNode {
         val key = bag.size
         bag[key] = info
         val children = ArrayList<RawNode>()
-        if (depth < 30 && bag.size < 400) {
+        if (info.isPassword) {
+            protectedWindow = true
+            return RawNode(key, "Protected", "", "", false, false, false, visible = false)
+        }
+        if (info.childCount > 0 && (depth >= 30 || bag.size >= 800)) protectedWindow = true
+        if (depth < 30 && bag.size < 800) {
             for (index in 0 until info.childCount) {
+                if (bag.size >= 800) {
+                    protectedWindow = true
+                    break
+                }
                 val child = info.getChild(index) ?: continue
                 children += walk(child, bag, depth + 1)
             }
         }
         val (text, description) = NodeLabels.textAndDescription(
-            text = info.text?.toString().orEmpty(),
+            text = if (info.isShowingHintText) "" else info.text?.toString().orEmpty(),
             contentDescription = info.contentDescription?.toString().orEmpty(),
             tooltip = info.tooltipText?.toString().orEmpty(),
             hint = info.hintText?.toString().orEmpty(),
@@ -375,7 +362,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
             text = text,
             contentDescription = description,
             clickable = info.isClickable,
-            editable = info.isEditable,
+            editable = info.isEditable || info.actionList.any {
+                it.id == AccessibilityNodeInfo.ACTION_SET_TEXT
+            },
+            enabled = info.isEnabled,
+            windowId = info.windowId,
             scrollable = info.isScrollable,
             visible = info.isVisibleToUser,
             packageName = info.packageName?.toString().orEmpty(),

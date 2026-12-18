@@ -45,7 +45,7 @@ object StandardEval {
         EvalCommand(
             id = "screen-qa",
             utterance = "What is on this screen?",
-            summary = "Vision answers when a key is set and the tree is thin. Andy does not describe the screen.",
+            summary = "Quote visible labels locally or use configured vision for a thin screen.",
         ),
     )
 
@@ -70,7 +70,7 @@ object StandardEval {
             step.executed &&
                 step.tool == "answer" &&
                 step.args["text"].orEmpty().isNotBlank() &&
-                step.path == Paths.VLM
+                step.path in setOf(Paths.FAST, Paths.VLM)
         }
         else -> false
     }

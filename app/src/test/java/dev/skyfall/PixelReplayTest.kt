@@ -101,11 +101,11 @@ class PixelReplayTest {
 
         val post = agent(listOf(home, xHome, composer, composer))
             .run("write a post on X saying how amazing Skyfall is")
-        assertEquals(listOf("openApp", "tap", "type", "tap"), post.map { it.tool })
+        assertEquals(listOf("openApp", "tap", "type"), post.map { it.tool })
         assertEquals("X", post[0].args["name"])
         assertEquals(idOf(xHome, "New post"), post[1].args["nodeId"])
         assertEquals("how amazing Skyfall is", post[2].args["text"])
-        assertEquals(idOf(composer, "Post"), post[3].args["nodeId"])
+        assertEquals(idOf(composer, "What"), post[2].args["nodeId"])
         assertTrue(post.all { it.path == Paths.FAST && it.executed })
 
         val bare = agent(listOf(home, xHome)).run("write a post on x")
@@ -313,7 +313,7 @@ class PixelReplayTest {
                 focused = true,
                 packageName = "com.whatsapp",
             ),
-            button("Send"),
+            button("Send").copy(packageName = "com.whatsapp"),
         ),
     )
 

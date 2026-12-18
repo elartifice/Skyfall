@@ -1,28 +1,36 @@
 package dev.skyfall.core
 
-/** After the confirm wait, node ids are from a fresh walk. Match the old target. */
+/** A tree index only identifies a node in one snapshot. Never apply it to a new screen. */
 object NodeRebind {
-    fun align(action: AgentAction, before: List<UiNode>, after: List<UiNode>): AgentAction = when (action) {
-        is AgentAction.Type -> {
-            val old = before.firstOrNull { it.id == action.nodeId }
-            val match = pick(old, after.filter { it.editable })
-                ?: after.firstOrNull { it.editable && it.focused }
-                ?: after.singleOrNull { it.editable }
-            if (match == null) action else AgentAction.Type(match.id, action.text)
+    fun align(action: AgentAction, before: List<UiNode>, after: List<UiNode>): AgentAction? {
+        val id = when (action) {
+            is AgentAction.Tap -> action.nodeId
+            is AgentAction.Type -> action.nodeId
+            else -> return action
         }
-        is AgentAction.Tap -> {
-            val old = before.firstOrNull { it.id == action.nodeId }
-            val match = pick(old, after) ?: return action
-            AgentAction.Tap(match.id)
+        val old = before.singleOrNull { it.id == id } ?: return null
+        if (!old.enabled || action is AgentAction.Type && !old.editable) return null
+        if (WriteActionSafeguard.requiresConfirm(action, before) && context(before) != context(after)) return null
+        val matches = after.filter {
+            it.enabled && it.packageName == old.packageName && it.windowId == old.windowId &&
+                it.resourceId == old.resourceId && it.className == old.className &&
+                it.clickable == old.clickable && it.editable == old.editable &&
+                it.text == old.text && it.contentDescription == old.contentDescription &&
+                it.checked == old.checked && it.inputValue == old.inputValue
         }
-        else -> action
+        val node = matches.singleOrNull()
+            ?: matches.singleOrNull { !old.bounds.isEmpty && it.bounds == old.bounds }
+            ?: return null
+        if (old.label.isBlank() && old.resourceId.isBlank() && old.bounds != node.bounds) return null
+        return when (action) {
+            is AgentAction.Type -> action.copy(nodeId = node.id)
+            is AgentAction.Tap -> action.copy(nodeId = node.id)
+        }
     }
 
-    private fun pick(old: UiNode?, pool: List<UiNode>): UiNode? {
-        if (old == null || pool.isEmpty()) return null
-        if (!old.bounds.isEmpty) pool.firstOrNull { it.bounds == old.bounds }?.let { return it }
-        val label = old.label
-        if (label.isBlank()) return null
-        return pool.firstOrNull { it.label == label }
-    }
+    // Same Send button can appear in another conversation or beside a changed draft.
+    private fun context(nodes: List<UiNode>) = nodes.filter {
+        it.editable || it.resourceId.endsWith("contact_name") ||
+            it.resourceId in setOf("conversation_title", "toolbar_title", "recipient", "chat_title")
+    }.map { listOf(it.packageName, it.resourceId, it.text, it.contentDescription, it.inputValue) }
 }

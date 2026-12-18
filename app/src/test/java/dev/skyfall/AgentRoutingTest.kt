@@ -99,9 +99,9 @@ class AgentRoutingTest {
         val steps = SkyfallAgent(ScriptedPort(listOf(listOf(node(1, "Clock")))), model, NoVision, ImmediateSignals, settle = false)
             .run("What is on this screen?")
         assertEquals(0, model.calls)
-        assertEquals(Paths.ANDY, steps.single().path)
-        assertFalse(steps.single().executed)
-        assertTrue(steps.single().detail.contains("does not describe"))
+        assertEquals(Paths.FAST, steps.single().path)
+        assertTrue(StandardEval.judge("screen-qa", steps))
+        assertTrue(steps.single().detail.contains("Clock"))
     }
 
     @Test
@@ -238,6 +238,7 @@ class AgentRoutingTest {
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult = when (action) {
             is AgentAction.Tap -> ExecResult(true, nodes.first { it.id == action.nodeId }.label)
             is AgentAction.OpenApp -> ExecResult(true, action.name)
+            is AgentAction.OpenPage -> ExecResult(true, action.name)
             is AgentAction.OpenSettings -> ExecResult(true, action.intentAction)
             is AgentAction.Scroll -> ExecResult(true, action.direction)
             is AgentAction.Back -> ExecResult(true, "back")

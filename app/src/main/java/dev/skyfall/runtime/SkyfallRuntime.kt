@@ -2,6 +2,7 @@ package dev.skyfall.runtime
 
 import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -11,9 +12,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
+import dev.skyfall.access.OverlayPill
 import dev.skyfall.access.SkyfallAccessibilityService
 import dev.skyfall.agent.SkyfallAgent
 import dev.skyfall.core.AgentAction
@@ -25,6 +29,7 @@ import dev.skyfall.core.RoutingConfig
 import dev.skyfall.core.ScreenSnap
 import dev.skyfall.core.StandardEval
 import dev.skyfall.core.StepLog
+import dev.skyfall.core.StepPhrase
 import dev.skyfall.core.TranscriptHold
 import dev.skyfall.core.VoiceLevel
 import dev.skyfall.core.UiNode
@@ -44,6 +49,7 @@ import dev.skyfall.voice.SkyfallVoice
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,6 +114,7 @@ class SkyfallRuntime(context: Context) {
     private var transcript = ""
     private var transcriptFinalAt: Long? = null
     private var collapseTranscript: Job? = null
+    private var feedback: Job? = null
 
     private val main = Handler(Looper.getMainLooper())
     private var resumed = false
@@ -126,7 +133,9 @@ class SkyfallRuntime(context: Context) {
         onListening = { active, text -> onRecognizer(active, text) },
         onNotice = { text ->
             _note.value = text
-            showOverlay(if (_listening.value) "Listening" else "Speech", text)
+            if (!_busy.value && feedback == null) {
+                showOverlay(if (_listening.value) "Listening" else "Speech", text)
+            }
         },
         onDictated = { text -> _heard.value = text },
         onCommand = { text ->
@@ -134,6 +143,7 @@ class SkyfallRuntime(context: Context) {
             _heard.value = text
             runUtterance(text, fromVoice = true)
         },
+        onStop = { requestStop() },
         onIdle = {
             // Keep the microphone service. Stopping it makes the next accessibility
             // button tap bring an activity forward, which flashes the whole screen.
@@ -171,7 +181,9 @@ class SkyfallRuntime(context: Context) {
     }
 
     fun detachService(connected: SkyfallAccessibilityService) {
-        if (service === connected) service = null
+        if (service !== connected) return
+        service = null
+        requestStop()
         pillDismissed = false
         _overlay.value = OverlayUi(visible = false)
         forceReleaseMic()
@@ -194,8 +206,15 @@ class SkyfallRuntime(context: Context) {
 
     fun requestStop() {
         stop.set(true)
+        if (_busy.value) {
+            backend.cancel()
+            httpVision.cancel()
+        }
+        clearFeedback()
         cancelTick.incrementAndGet()
         pendingCommand = false
+        pendingReturn = false
+        armActivity = null
         voice.stop()
         if (_busy.value) {
             showOverlay("Stopping", "Cancelled")
@@ -209,9 +228,8 @@ class SkyfallRuntime(context: Context) {
     fun onAccessibilityButton() {
         val wasHidden = pillDismissed
         if (pillDismissed) pillDismissed = false
-        if (voice.active || pendingCommand) {
-            stopVoice()
-            showIdle()
+        if (_busy.value || voice.active || pendingCommand) {
+            requestStop()
             return
         }
         if (wasHidden) showIdle()
@@ -225,14 +243,11 @@ class SkyfallRuntime(context: Context) {
         _overlay.value = _overlay.value.copy(visible = false)
     }
 
-    fun stopVoice() {
-        pendingCommand = false
-        pendingReturn = false
-        voice.stop()
-    }
+    fun stopVoice() = requestStop()
 
     fun startDictation() {
         if (_busy.value) return
+        clearFeedback()
         if (voice.active) {
             voice.stop()
             return
@@ -248,6 +263,7 @@ class SkyfallRuntime(context: Context) {
     /** Accessibility button, shortcut, or a tap on the status pill. */
     fun startCommandVoice() {
         if (_busy.value || voice.active || pendingCommand) return
+        clearFeedback()
         if (!micGranted()) {
             pendingCommand = true
             pendingReturn = !resumed
@@ -299,6 +315,17 @@ class SkyfallRuntime(context: Context) {
         if (pendingCommand) finishArm()
     }
 
+    fun onMicServiceFailed() {
+        micHeld = false
+        micRequested = false
+        finishTrampoline()
+        if (pendingCommand || voice.active) {
+            requestStop()
+            _note.value = app.getString(R.string.mic_start_failed)
+            if (!_busy.value) showOverlay("Speech", _note.value)
+        }
+    }
+
     fun onActivityPause() {
         resumed = false
     }
@@ -320,15 +347,27 @@ class SkyfallRuntime(context: Context) {
             return
         }
         scope.launch {
+            clearFeedback()
+            if (!fromVoice && voice.active) voice.stop()
             _busy.value = true
             stop.set(false)
+            val started = SystemClock.elapsedRealtime()
+            var result: StepLog? = null
             try {
-                val steps = if (service == null) {
-                    listOf(unavailable(text))
-                } else {
-                    agent.run(text)
+                val steps = try {
+                    if (service == null) {
+                        listOf(failure(text, app.getString(R.string.command_needs_access)))
+                    } else {
+                        agent.run(text).map(::explainModelStatus)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Platform failures can include private screen text. Show only a safe explanation.
+                    listOf(failure(text, app.getString(R.string.command_interrupted)))
                 }
                 val pass = evalId?.let { StandardEval.judge(it, steps) }
+                result = steps.lastOrNull()
                 _runs.value = listOf(
                     CommandRun(
                         id = evalId ?: "adhoc",
@@ -337,11 +376,13 @@ class SkyfallRuntime(context: Context) {
                         pass = pass,
                         atEpochMs = System.currentTimeMillis(),
                     ),
-                ) + _runs.value
+                ) + _runs.value.take(MAX_RUNS - 1)
             } finally {
                 _busy.value = false
-                stop.set(false)
                 if (fromVoice) finishVoiceCommand() else showIdle()
+                if (!stop.getAndSet(false) && result != null) {
+                    showFeedback(result, SystemClock.elapsedRealtime() - started)
+                }
             }
         }
     }
@@ -358,8 +399,49 @@ class SkyfallRuntime(context: Context) {
     }
 
     private fun showIdle() {
-        if (voice.active || _listening.value) return
+        if (_busy.value || voice.active || _listening.value) return
+        clearFeedback()
         showOverlay("Idle", "CPU")
+    }
+
+    private fun clearFeedback() {
+        feedback?.cancel()
+        feedback = null
+    }
+
+    private fun explainModelStatus(step: StepLog): StepLog {
+        if (step.executed || !step.detail.equals("model not ready", ignoreCase = true)) return step
+        val message = when (modelStatus.value.phase) {
+            ModelStatus.Phase.MISSING -> R.string.command_needs_model
+            ModelStatus.Phase.FAILED -> R.string.command_model_failed
+            ModelStatus.Phase.WARMING, ModelStatus.Phase.READY -> R.string.command_model_starting
+        }
+        return step.copy(detail = app.getString(message))
+    }
+
+    /** Keep the result visible in the current app while listening for the next command. */
+    private fun showFeedback(step: StepLog, elapsedMs: Long) {
+        val answer = step.executed && step.tool == "answer"
+        val title = when {
+            !step.executed -> app.getString(R.string.step_failed)
+            answer -> app.getString(R.string.pill_answer)
+            else -> app.getString(R.string.step_done) + " · " + StepPhrase.duration(elapsedMs)
+        }
+        val detail = when {
+            answer -> step.args["text"].orEmpty().ifBlank { step.detail }
+            !step.executed -> step.detail
+            else -> ""
+        }
+        showOverlay(title, detail.take(320))
+        feedback = scope.launch {
+            delay(when {
+                answer -> 10_000L
+                !step.executed -> 4_000L
+                else -> 1_500L
+            })
+            feedback = null
+            if (_listening.value) showOverlay("Listening", listenHint()) else showIdle()
+        }
     }
 
     private fun onRecognizer(active: Boolean, text: String) {
@@ -367,6 +449,7 @@ class SkyfallRuntime(context: Context) {
         if (!active) _level.value = 0f
         val now = System.currentTimeMillis()
         if (active && text.isEmpty()) {
+            if (feedback != null) return
             val stillHeld = transcriptFinalAt != null &&
                 TranscriptHold.display(transcript, listening = false, transcriptFinalAt, now).isNotEmpty()
             if (!stillHeld) {
@@ -379,6 +462,7 @@ class SkyfallRuntime(context: Context) {
             return
         }
         if (active) {
+            clearFeedback()
             collapseTranscript?.cancel()
             transcript = text
             transcriptFinalAt = null
@@ -387,6 +471,7 @@ class SkyfallRuntime(context: Context) {
             return
         }
         if (text.isEmpty()) return
+        clearFeedback()
         transcript = text
         transcriptFinalAt = now
         _heard.value = text
@@ -446,13 +531,14 @@ class SkyfallRuntime(context: Context) {
     }
 
     private fun holdMic(): Boolean {
-        if (micHeld) return true
+        if (micHeld || micRequested) return true
         return try {
             ListeningService.start(app)
             micRequested = true
             true
         } catch (error: Throwable) {
             Log.w(TAG, "could not start microphone service", error)
+            onMicServiceFailed()
             false
         }
     }
@@ -466,11 +552,13 @@ class SkyfallRuntime(context: Context) {
             armActivity?.moveTaskToBack(true)
         }
         pendingReturn = false
+        armActivity = null
     }
 
     private fun finishTrampoline() {
         val activity = trampoline ?: return
         trampoline = null
+        resumed = false
         activity.finish()
         activity.overridePendingTransition(0, 0)
     }
@@ -485,14 +573,6 @@ class SkyfallRuntime(context: Context) {
             ),
             options.toBundle(),
         )
-    }
-
-    private fun releaseMic() {
-        if (voice.active || voiceCommand) return
-        if (!micHeld && !micRequested) return
-        micHeld = false
-        micRequested = false
-        runCatching { ListeningService.stop(app) }
     }
 
     private fun forceReleaseMic() {
@@ -513,7 +593,7 @@ class SkyfallRuntime(context: Context) {
         _note.value = app.getString(R.string.mic_then_pill)
     }
 
-    private fun unavailable(command: String) = StepLog(
+    private fun failure(command: String, reason: String) = StepLog(
         command = command,
         step = 1,
         path = "fast-path",
@@ -524,7 +604,7 @@ class SkyfallRuntime(context: Context) {
         totalMs = 0,
         executed = false,
         pass = false,
-        detail = "Turn on the Skyfall accessibility service",
+        detail = reason,
     )
 
     private inner class DeviceBridge : DevicePort {
@@ -534,6 +614,7 @@ class SkyfallRuntime(context: Context) {
 
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult {
             val current = service ?: return ExecResult(false, "Turn on the Skyfall accessibility service")
+            if (stop.get()) return ExecResult(false, "stopped")
             return current.perform(action, nodes)
         }
     }
@@ -541,15 +622,31 @@ class SkyfallRuntime(context: Context) {
     private inner class DeviceVision : VisionFallback {
         override val configured: Boolean
             get() = prefs.vlmApiKey.isNotBlank()
+        override val navigationAdvice: Boolean
+            get() = prefs.navigationAdvice
 
         override suspend fun ask(question: String, uiTree: String): VisionAnswer {
             val current = service ?: return VisionAnswer("", 0, "accessibility service is off")
+            val provider = prefs.vlmProvider
+            val base = prefs.vlmBaseUrl
+            val advice = navigationAdvice
             val started = System.nanoTime()
-            val jpeg = current.captureJpeg()
+            if (stop.get()) return VisionAnswer("", 0, "stopped")
+            val jpeg = try {
+                current.captureJpeg()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: RuntimeException) {
+                null
+            }
+            if (stop.get() || current !== service || provider != prefs.vlmProvider ||
+                base != prefs.vlmBaseUrl || advice != navigationAdvice
+            ) return VisionAnswer("", 0, "stopped")
             if (jpeg == null || jpeg.isEmpty()) {
                 return VisionAnswer("", (System.nanoTime() - started) / 1_000_000L, "screenshot unavailable")
             }
-            val answer = httpVision.ask(jpeg, question, uiTree)
+            val answer = httpVision.ask(jpeg, question)
+            if (stop.get()) return VisionAnswer("", 0, "stopped")
             return answer.copy(totalMs = (System.nanoTime() - started) / 1_000_000L)
         }
     }
@@ -559,20 +656,26 @@ class SkyfallRuntime(context: Context) {
 
         override suspend fun confirm(action: AgentAction): Boolean {
             val token = cancelTick.get()
-            val deadline = System.currentTimeMillis() + dev.skyfall.core.WriteActionSafeguard.HOLD_MS
+            val keyguard = app.getSystemService(KeyguardManager::class.java)
+            val power = app.getSystemService(PowerManager::class.java)
+            val preview = _overlay.value.subtitle.ifBlank { action.display() }
+            // Time in deep sleep is never part of the user's cancellation window.
+            val deadline = SystemClock.uptimeMillis() + dev.skyfall.core.WriteActionSafeguard.HOLD_MS
             while (true) {
-                val left = deadline - System.currentTimeMillis()
-                if (left <= 0) break
                 if (cancelTick.get() != token || stop.get()) return false
+                if (service == null || pillDismissed || !OverlayPill.canCancel()) return false
+                if (!power.isInteractive || keyguard.isKeyguardLocked) return false
+                if (voiceCommand && !voice.active) return false
+                val left = deadline - SystemClock.uptimeMillis()
+                if (left <= 0) return true
                 showOverlay(
                     "Confirm",
-                    action.display(),
+                    preview,
                     countdownSec = ((left + 999) / 1000).toInt(),
                     busy = true,
                 )
                 delay(100)
             }
-            return cancelTick.get() == token && !stop.get()
         }
 
         override fun overlay(title: String, subtitle: String, countdownSec: Int?) {
@@ -582,5 +685,6 @@ class SkyfallRuntime(context: Context) {
 
     private companion object {
         const val TAG = "Skyfall"
+        const val MAX_RUNS = 50
     }
 }

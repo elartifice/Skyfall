@@ -2,7 +2,7 @@ package dev.skyfall.core
 
 object FastPath {
     private val clauseSplit = Regex(
-        """\s+(?:and then|then)\s+|\s+and\s+(?=(?:tap|press|click|touch|hit|open|launch|start|scroll|swipe|go|type|enter|write)\b)""",
+        """\s+(?:and then|then)\s+|\s+and\s+(?=(?:tap|press|click|touch|hit|open|launch|start|scroll|swipe|go|type|enter|write|say|dictate|activate|turn|create|add)\b)""",
         RegexOption.IGNORE_CASE,
     )
     private val backPattern = Regex(
@@ -25,30 +25,22 @@ object FastPath {
         """^(?:open|launch|start|tap|press|click|touch|hit|type|enter|write|scroll|swipe|go)\b""",
         RegexOption.IGNORE_CASE,
     )
-    private val typeHead = Regex(
-        """^(?:please\s+)?(?:type|enter|write)\s+""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val typeSep = Regex(
-        """\s+(?:into|in|on)\s+(?:the\s+)?""",
-        RegexOption.IGNORE_CASE,
-    )
     private val tapPattern = Regex(
         """^(?:please\s+)?(?:tap|press|click|touch|hit)\s+(?:on\s+)?(?:the\s+)?(.+)$""",
         RegexOption.IGNORE_CASE,
     )
     private val sendPattern = Regex(
-        """^(?:please\s+)?(?:(?:tap|press|click|touch|hit)\s+(?:on\s+)?(?:the\s+)?)?send(?:\s+(?:it|the message|message))?$""",
+        """^(?:please\s+)?(?:(?:tap|press|click|touch|hit)\s+(?:on\s+)?(?:the\s+)?)?send(?:\s+(?:it|the message|a message|message))?(?:\s+button)?$""",
         RegexOption.IGNORE_CASE,
     )
-    private val screenQuestion = Regex(
-        """^(?:what(?:'s| is) on (?:this|the) screen|describe (?:this|the) screen)\??$""",
-        RegexOption.IGNORE_CASE,
+    private val publishPattern = Regex(
+        """^(?:please )?(?:(?:tap|press|click|touch|hit) (?:on )?(?:the )?)?(?:post|publish|tweet)(?: it| now)?(?: button)?$""", RegexOption.IGNORE_CASE,
     )
-    private val visualCue = Regex(
-        """\b(?:color|colour|photo|picture|image|look)\b""",
-        RegexOption.IGNORE_CASE,
+    private val eventPattern = Regex(
+        """^(?:please )?(?:create|add|start|schedule|make|open) (?:(?:a|an) )?(?:new )?(?:calendar )?event$""", RegexOption.IGNORE_CASE,
     )
+    private val changeTab = Regex("""^(?:change|switch|go) to (?:the )?(.+)$""", RegexOption.IGNORE_CASE)
+    private val show = Regex("""^(?:please )?(?:show(?: me)?|take me to) (?:the )?(.+)$""", RegexOption.IGNORE_CASE)
     private val connector = Regex("""\b(?:and|then)\b""", RegexOption.IGNORE_CASE)
 
     private val writePost = Regex(
@@ -64,39 +56,47 @@ object FastPath {
         val trimmed = collapse(utterance)
         if (trimmed.isEmpty()) return emptyList()
         postSteps(trimmed)?.let { return it }
-        if (wholeSettings(trimmed)) return listOf(trimmed)
-        val parts = trimmed.split(clauseSplit).map { it.trim() }.filter { it.isNotEmpty() }
-        if (parts.size > 1) return parts
+        if (isScreenQuestion(trimmed) || wholeSettings(trimmed)) return listOf(trimmed)
+        if (DraftCommands.isType(trimmed)) return DraftCommands.split(trimmed)
+        val split = clauseSplit.find(trimmed)
+        if (split != null) {
+            val left = trimmed.take(split.range.first).trimEnd(',', ' ')
+            return (splitOpenAnd(left) ?: listOf(left)) + splitClauses(trimmed.substring(split.range.last + 1))
+        }
         return splitOpenAnd(trimmed) ?: listOf(trimmed)
     }
 
-    fun isScreenQuestion(utterance: String): Boolean {
-        val collapsed = collapse(utterance).trimEnd('.', '!', '?').trim()
-        return screenQuestion.matches(collapsed) || screenQuestion.matches("$collapsed?")
-    }
-
-    fun needsPixels(utterance: String, nodes: List<UiNode>): Boolean {
-        if (!isScreenQuestion(utterance) && !visualCue.containsMatchIn(utterance)) return false
-        val thin = nodes.count { it.label.isNotBlank() } < 2
-        return thin || visualCue.containsMatchIn(utterance)
-    }
+    fun isScreenQuestion(utterance: String) = ScreenQuestions.isQuestion(utterance)
+    fun needsPixels(utterance: String, nodes: List<UiNode>) = ScreenQuestions.needsPixels(utterance, nodes)
+    fun isSend(clause: String) = sendPattern.matches(collapse(clause).trimEnd('.', '!', '?'))
+    fun isPost(clause: String) = publishPattern.matches(collapse(clause).trimEnd('.', '!', '?'))
 
     fun match(utterance: String, nodes: List<UiNode>): AgentAction? {
         val collapsed = collapse(utterance).trimEnd('.', '!', '?').trim()
         if (collapsed.isEmpty() || isScreenQuestion(collapsed)) return null
 
         if (backPattern.matches(collapsed)) return AgentAction.Back
+        if (AlarmTargets.isRequest(collapsed)) return AlarmTargets.match(collapsed, nodes)
+        if (ChatTargets.isChatRequest(collapsed)) return ChatTargets.match(collapsed, nodes)
+        if (eventPattern.matches(collapsed)) return AgentAction.OpenPage(AgentAction.Page.EVENT)
+        if (DraftCommands.isCompose(collapsed)) return DraftCommands.composer(nodes)
+        if (isSend(collapsed) || isPost(collapsed)) return DraftCommands.submit(nodes, isPost(collapsed))
+        if (DraftCommands.isType(collapsed)) return DraftCommands.match(utterance, nodes)
+        show.matchEntire(collapsed)?.let { match ->
+            val name = norm(match.groupValues[1])
+            val node = nodes.singleOrNull { it.enabled && it.clickable && name.isNotEmpty() &&
+                (norm(it.label) == name || norm(it.contentDescription) == name) } ?: return null
+            return AgentAction.Tap(node.id)
+        }
+        changeTab.matchEntire(collapsed)?.let { match ->
+            val target = match.groupValues[1].lowercase()
+            val clock = nodes.any { it.packageName.endsWith(".deskclock") }
+            val name = if (clock && target in setOf("work lock", "world clock")) "world clock" else target
+            return visibleTap(name, nodes)
+        }
 
         scrollPattern.matchEntire(collapsed)?.let { match ->
             return AgentAction.Scroll(match.groupValues[1].lowercase())
-        }
-
-        if (sendPattern.matches(collapsed)) {
-            return visibleTap("send", nodes)
-        }
-
-        if (typeHead.containsMatchIn(collapsed)) {
-            return matchType(collapsed, nodes)
         }
 
         tapPattern.matchEntire(collapsed)?.let { match ->
@@ -106,6 +106,8 @@ object FastPath {
 
         openPattern.matchEntire(collapsed)?.let { match ->
             val name = stripAppFluff(match.groupValues[1])
+            if (name.equals("alarm clock", true)) return AgentAction.OpenPage(AgentAction.Page.ALARMS)
+            if (isAppName(name)) return AgentAction.OpenApp(name)
             SettingsIntents.resolve(name)?.let { return AgentAction.OpenSettings(it) }
             if (name.isBlank() || connector.containsMatchIn(name)) return null
             val query = targetQuery(name)
@@ -124,17 +126,9 @@ object FastPath {
         return null
     }
 
-    /** A visible row for an app name that was not installed. */
-    /** Text the user asked to type, even when the field is not obvious yet. */
-    fun draftText(utterance: String): String? {
-        val collapsed = collapse(utterance).trimEnd('.', '!', '?').trim()
-        if (!typeHead.containsMatchIn(collapsed)) return null
-        val rest = typeHead.replace(collapsed, "").trim().trim('"', '\'')
-        if (rest.isEmpty()) return null
-        val sep = typeSep.findAll(rest).lastOrNull() ?: return rest
-        val text = rest.substring(0, sep.range.first).trim().trim('"', '\'')
-        return text.ifBlank { null }
-    }
+    fun isAppName(name: String) = name.lowercase() in setOf("whatsapp", "calendar", "x", "settings")
+
+    fun draftText(utterance: String): String? = DraftCommands.text(utterance)
 
     /** App name from "open X", used when Andy has to choose the launch. */
     fun openName(utterance: String): String? {
@@ -154,9 +148,16 @@ object FastPath {
     }
 
     fun bestNode(query: String, nodes: List<UiNode>, editableOnly: Boolean): UiNode? {
-        val variants = queryVariants(targetQuery(query))
+        val normalized = targetQuery(query)
+        if (normalized in setOf("clock", "world clock", "alarms", "alarm", "stopwatch", "timer", "timers", "bedtime")) {
+            val name = normalized.removePrefix("world ").removeSuffix("s")
+            val tab = nodes.singleOrNull { it.enabled && it.role == "tab" &&
+                norm(it.label).removePrefix("world ").removeSuffix(" tab").removeSuffix("s") == name }
+            if (tab != null && !editableOnly) return tab
+        }
+        val variants = queryVariants(normalized)
         if (variants.all { it.isBlank() }) return null
-        val pool = if (editableOnly) nodes.filter { it.editable } else nodes
+        val pool = nodes.filter { it.enabled && (!editableOnly || it.editable) }
         data class Hit(val quality: Int, val node: UiNode)
         val hits = pool.mapNotNull { node ->
             val labels = listOf(node.text, node.contentDescription, node.label)
@@ -178,17 +179,21 @@ object FastPath {
         val clickable = winners.filter { it.node.clickable || it.node.editable }
         if (clickable.isNotEmpty() && (clickable.size == 1 || top >= 90)) winners = clickable
         val distinctIds = winners.map { it.node.id }.distinct()
-        if (distinctIds.size > 1 && top < 100) return null
+        if (distinctIds.size > 1) {
+            val tab = winners.singleOrNull { it.node.role == "tab" }
+            return tab?.node
+        }
         return winners.first().node
     }
 
-    /** "write a post on X saying …" is open, then compose, then type, then Post. */
+    /** "write a post on X saying …" is open, then compose, then draft. Publication needs its own command. */
     private fun postSteps(utterance: String): List<String>? {
         writePost.matchEntire(utterance)?.let { match ->
             val app = match.groupValues[1].trim()
             val text = match.groupValues[2].trim()
             if (app.isBlank() || text.isBlank()) return null
-            return listOf("open $app", "tap compose", "type $text", "tap post")
+            val words = text.removeSurrounding("\"")
+            return listOf("open $app", "tap compose", "type \"$words\"")
         }
         writePostBare.matchEntire(utterance)?.let { match ->
             val app = match.groupValues[1].trim()
@@ -199,25 +204,9 @@ object FastPath {
     }
 
     private fun queryVariants(query: String): List<String> = when (query) {
+        "world clock" -> listOf("world clock", "clock")
         "compose" -> listOf("compose", "new post")
         else -> listOf(query)
-    }
-
-    private fun matchType(collapsed: String, nodes: List<UiNode>): AgentAction.Type? {
-        val rest = typeHead.replace(collapsed, "").trim().trim('"', '\'')
-        if (rest.isEmpty()) return null
-        val sep = typeSep.findAll(rest).lastOrNull()
-        if (sep != null) {
-            val text = rest.substring(0, sep.range.first).trim().trim('"', '\'')
-            val target = rest.substring(sep.range.last + 1).trim().trim('"', '\'')
-            if (text.isEmpty() || target.isEmpty()) return null
-            val node = bestNode(target, nodes, editableOnly = true) ?: return null
-            return AgentAction.Type(node.id, text)
-        }
-        val node = nodes.firstOrNull { it.editable && it.focused }
-            ?: nodes.singleOrNull { it.editable }
-            ?: return null
-        return AgentAction.Type(node.id, rest)
     }
 
     private fun splitOpenAnd(utterance: String): List<String>? {
@@ -287,6 +276,7 @@ object FastPath {
 
     private fun targetQuery(raw: String): String {
         var value = norm(raw)
+        if (value.removePrefix("the ") == "menu") return "menu"
         value = value.replace(Regex("""\s+s\b"""), " ")
         value = value.replace(Regex("""\b(?:chat|conversation|contact|tab|button|icon|menu)\b"""), " ")
         value = value.replace(Regex("""^(?:the|a|an)\s+"""), "")

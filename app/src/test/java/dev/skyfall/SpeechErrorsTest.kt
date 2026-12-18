@@ -2,6 +2,8 @@ package dev.skyfall
 
 import android.speech.SpeechRecognizer
 import dev.skyfall.core.SpeechErrors
+import dev.skyfall.core.ListenNext
+import dev.skyfall.core.VoiceLoop
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,7 +38,6 @@ class SpeechErrorsTest {
             val text = SpeechErrors.plain(code)
             assertTrue(text.isNotBlank())
             assertFalse(text.contains("accessibility_service"))
-            assertTrue(SpeechErrors.retryWithDefault(code))
         }
         assertEquals("No speech heard.", SpeechErrors.plain(SpeechErrors.SPEECH_TIMEOUT))
         assertEquals("No words recognized.", SpeechErrors.plain(SpeechErrors.NO_MATCH))
@@ -46,6 +47,38 @@ class SpeechErrorsTest {
         )
         assertEquals("Speech recognition failed (99).", SpeechErrors.plain(99))
         assertFalse(SpeechErrors.retryWithDefault(99))
+    }
+
+    @Test
+    fun missingLanguageCanUseSystemSpeechButSilenceAndContentionStayLocal() {
+        assertTrue(SpeechErrors.retryWithDefault(SpeechErrors.LANGUAGE_UNAVAILABLE))
+        assertTrue(SpeechErrors.retryWithDefault(SpeechErrors.LANGUAGE_NOT_SUPPORTED))
+        assertFalse(SpeechErrors.retryWithDefault(SpeechErrors.NO_MATCH))
+        assertFalse(SpeechErrors.retryWithDefault(SpeechErrors.SPEECH_TIMEOUT))
+        assertFalse(SpeechErrors.retryWithDefault(SpeechErrors.RECOGNIZER_BUSY))
+        assertFalse(SpeechErrors.retryWithDefault(SpeechErrors.INSUFFICIENT_PERMISSIONS))
+    }
+
+    @Test
+    fun recognizerRetriesBackOffAndStopOnRepeatedFailures() {
+        fun after(failures: Int) = VoiceLoop.onRecognizerError(
+            SpeechErrors.RECOGNIZER_BUSY, true, 1_000L, 2_000L, failures,
+        )
+        assertEquals(ListenNext.RETRY, after(1).next)
+        assertTrue(VoiceLoop.retryDelayMs(2) > VoiceLoop.retryDelayMs(1))
+        assertEquals(ListenNext.STOP, after(VoiceLoop.MAX_ERRORS).next)
+        val quiet = VoiceLoop.onRecognizerError(SpeechErrors.NO_MATCH, true, 1_000L, 2_000L)
+        assertEquals(ListenNext.RETRY, quiet.next)
+        assertEquals(null, quiet.notice)
+    }
+
+    @Test
+    fun interruptionMatchesOnlyAStopPhrase() {
+        assertTrue(VoiceLoop.shouldStop("Stop.", final = false, running = true))
+        assertTrue(VoiceLoop.shouldStop("Cancelar", final = true, running = true))
+        assertFalse(VoiceLoop.shouldStop("stop", final = false, running = false))
+        assertFalse(VoiceLoop.shouldStop("stopwatch", final = true, running = true))
+        assertFalse(VoiceLoop.shouldStop("type stop", final = true, running = false))
     }
 
     @Test

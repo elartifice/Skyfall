@@ -83,7 +83,7 @@ fun ChatScreen(
 ) {
     val ordered = runs.asReversed()
     val listState = rememberLazyListState()
-    LaunchedEffect(ordered.size, liveText) {
+    LaunchedEffect(ordered.lastOrNull()?.atEpochMs, liveText) {
         val last = ordered.size + if (liveText.isNullOrEmpty()) 0 else 1
         if (last > 0) listState.animateScrollToItem(last - 1)
     }
@@ -299,7 +299,11 @@ private fun UserBubble(text: String, listening: Boolean) {
 @Composable
 private fun StepRow(step: StepLog) {
     val copy = StepPhrase.of(step)
-    val sentence = stepSentence(copy)
+    val sentence = if (copy == StepCopy.Failed && step.detail.isNotBlank()) {
+        step.detail.trim().take(240)
+    } else {
+        stepSentence(copy)
+    }
     val meta = stringResource(
         if (StepPhrase.onDevice(step.path)) R.string.meta_on_device else R.string.meta_vision,
         StepPhrase.duration(step.totalMs),
@@ -325,6 +329,8 @@ private fun stepSentence(copy: StepCopy): String = when (copy) {
     is StepCopy.Scrolled -> stringResource(if (copy.up) R.string.step_scrolled_up else R.string.step_scrolled_down)
     is StepCopy.Typed -> stringResource(R.string.step_typed, copy.text)
     StepCopy.Back -> stringResource(R.string.step_back)
+    StepCopy.Done -> stringResource(R.string.step_done)
+    StepCopy.Home -> stringResource(R.string.step_home)
     is StepCopy.OpenedSettings -> if (copy.name.isBlank()) {
         stringResource(R.string.step_settings)
     } else {
@@ -342,6 +348,8 @@ private fun iconFor(copy: StepCopy): SkyIconKind = when (copy) {
     is StepCopy.Scrolled -> SkyIconKind.Scroll
     is StepCopy.Typed -> SkyIconKind.Type
     StepCopy.Back -> SkyIconKind.Back
+    StepCopy.Done -> SkyIconKind.Answer
+    StepCopy.Home -> SkyIconKind.Open
     is StepCopy.Answer -> SkyIconKind.Answer
     StepCopy.Cancelled, StepCopy.Stopped, StepCopy.Failed -> SkyIconKind.Alert
 }

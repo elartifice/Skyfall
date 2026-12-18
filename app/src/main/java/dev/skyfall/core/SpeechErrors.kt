@@ -24,8 +24,11 @@ object SpeechErrors {
 
     fun isSilence(code: Int): Boolean = code == SPEECH_TIMEOUT || code == NO_MATCH
 
-    /** Any on-device failure is worth one try on the default recognizer. */
-    fun retryWithDefault(code: Int): Boolean = code in NETWORK_TIMEOUT..CANNOT_LISTEN_TO_DOWNLOAD_EVENTS
+    /** Silence and short-lived contention are no reason to switch away from local speech. */
+    fun retryWithDefault(code: Int): Boolean = when (code) {
+        LANGUAGE_NOT_SUPPORTED, LANGUAGE_UNAVAILABLE, SERVER, SERVER_DISCONNECTED -> true
+        else -> false
+    }
 
     fun plain(code: Int): String = when (code) {
         NETWORK_TIMEOUT -> "Speech recognition timed out waiting for the network."

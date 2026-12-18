@@ -1,5 +1,9 @@
 package dev.skyfall.agent
 
+import dev.skyfall.core.AlarmTargets
+import dev.skyfall.core.ChatTargets
+import dev.skyfall.core.DraftCommands
+import dev.skyfall.core.ScreenQuestions
 import dev.skyfall.core.ActionModel
 import dev.skyfall.core.AgentAction
 import dev.skyfall.core.AndySelect
@@ -16,6 +20,7 @@ import dev.skyfall.core.UiNode
 import dev.skyfall.core.UiTreeCompactor
 import dev.skyfall.core.VisionFallback
 import dev.skyfall.core.WriteActionSafeguard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 class SkyfallAgent(
@@ -32,16 +37,57 @@ class SkyfallAgent(
         val clauses = FastPath.splitClauses(command)
         val steps = ArrayList<StepLog>()
         var last = ""
+        var contact: String? = null
+        var draft: UiNode? = null
+        var composing = false
         for ((index, clause) in clauses.withIndex()) {
             if (signals.stopped()) break
-            val produced = runClause(command, clause, last, steps.size)
+            var snap = port.captureScreen()
+            if (settle && snap.nodes.isEmpty()) {
+                // App transitions can briefly expose no application window at all.
+                for (attempt in 1..4) {
+                    if (signals.stopped()) return steps
+                    delay(90)
+                    snap = port.captureScreen()
+                    if (snap.nodes.isNotEmpty()) break
+                }
+            }
+            val isWrite = DraftCommands.isType(clause) || FastPath.isSend(clause) || FastPath.isPost(clause)
+            if (isWrite && contact != null && !ChatTargets.matchesThread(contact, snap.nodes)) {
+                steps += failed(command, steps.size + 1, Paths.FAST, "I couldn't verify the chat name. Nothing was sent.")
+                break
+            }
+            if (composing && isWrite && !DraftCommands.isPostEditor(snap.nodes)) {
+                steps += failed(command, steps.size + 1, Paths.FAST, "Open the X post editor first.")
+                break
+            }
+            if (draft != null && (FastPath.isSend(clause) || FastPath.isPost(clause)) &&
+                !sameDraft(draft, snap.nodes)) {
+                steps += failed(command, steps.size + 1, Paths.FAST, "The draft changed. Nothing was sent.")
+                break
+            }
+            val produced = runClause(command, clause, last, steps.size, snap)
             if (produced.isEmpty()) break
             steps += produced
             val step = produced.last()
             last = step.parsed.ifBlank { step.action }
-            if (!step.executed) break
-            if (settle && step.tool == "openApp" && index < clauses.lastIndex) {
-                awaitNextClause(clauses[index + 1])
+            if (!step.executed || step.tool == "answer") break
+            if (ChatTargets.isChatRequest(clause)) {
+                val id = step.args["nodeId"]?.toIntOrNull()
+                contact = id?.let { ChatTargets.titleFor(it, snap.nodes) } ?: break
+            }
+            if (DraftCommands.isCompose(clause)) composing = true
+            if (step.tool == "type") {
+                val id = step.args["nodeId"]?.toIntOrNull()
+                draft = snap.nodes.singleOrNull { it.id == id }?.copy(inputValue = step.args["text"].orEmpty())
+                    ?: break
+            }
+            if (settle && index < clauses.lastIndex) {
+                val next = clauses[index + 1]
+                if (step.tool == "scroll") delay(320)
+                if (step.tool in setOf("openApp", "tap", "type", "openSettings", "back")) {
+                    awaitNextClause(next)
+                }
             }
         }
         return steps
@@ -52,25 +98,44 @@ class SkyfallAgent(
         clause: String,
         history: String,
         already: Int,
+        initial: ScreenSnap,
     ): List<StepLog> {
         val out = ArrayList<StepLog>()
         fun index() = already + out.size + 1
         var note = history
         var modelSteps = 0
-        var snap = port.captureScreen()
+        var snap = initial
+        if (ScreenQuestions.isQuestion(clause)) {
+            return listOf(ScreenQuestions.answer(command, clause, snap, index(), vision, signals))
+        }
         val fast = FastPath.match(clause, snap.nodes)
         if (fast != null) {
             val seen = Trace(prompt = fastTrace(snap), parsed = fast.traceLine())
-            val attempted = act(command, index(), Paths.FAST, fast, snap, seen)
-            if (!missed(attempted)) return listOf(attempted)
-            if (fast is AgentAction.OpenApp) {
-                val tap = FastPath.visibleTap(fast.name, snap.nodes)
-                if (tap != null) {
-                    val tapped = act(command, index(), Paths.FAST, tap, snap, seen.copy(parsed = tap.traceLine()))
-                    if (!missed(tapped)) return listOf(tapped)
-                }
+            val attempted = act(command, index(), Paths.FAST, fast, snap, seen, clause = clause)
+            if (attempted.executed && AlarmTargets.isRequest(clause) && fast is AgentAction.Tap) {
+                val verified = awaitCheck { AlarmTargets.isSatisfied(clause, snap.nodes, it) }
+                if (!verified) return listOf(attempted.copy(
+                    executed = false, pass = false, detail = "I couldn't verify that alarm. Check Clock.",
+                ))
+            }
+            // Never hand a failed write, dismissed hold or stale target to another executor.
+            if (!missed(attempted) || fast !is AgentAction.OpenApp) return listOf(attempted)
+            if (FastPath.isAppName(fast.name)) return listOf(attempted)
+            val tap = FastPath.visibleTap(fast.name, snap.nodes)
+            if (tap != null) {
+                return listOf(act(command, index(), Paths.FAST, tap, snap, seen.copy(parsed = tap.traceLine())))
             }
         }
+        val reason = when {
+            AlarmTargets.isRequest(clause) -> "Open Alarms and name one visible alarm by time or position."
+            ChatTargets.isChatRequest(clause) -> "I couldn't identify one chat. Try the full name or a position."
+            DraftCommands.isCompose(clause) -> "I couldn't find the new post button. Open the X composer first."
+            DraftCommands.isType(clause) -> "Tap the field you want to type in and try again."
+            FastPath.isSend(clause) || FastPath.isPost(clause) -> "I couldn't find a unique send control for that draft."
+            else -> null
+        }
+        if (reason != null) return listOf(failed(command, index(), Paths.FAST, reason))
+
         val limit = maxModelSteps.coerceIn(1, RoutingConfig.MAX_MODEL_STEPS)
         var previous = emptyList<dev.skyfall.core.AndySelect.Element>()
         var first = true
@@ -80,12 +145,14 @@ class SkyfallAgent(
             modelSteps++
             val step = routeWithAndy(command, clause, snap, index(), note, previous, first)
             first = false
-            previous = AndySelect.fromNodes(snap.nodes)
+            previous = AndySelect.fromNodes(AndySelect.modelNodes(snap.nodes))
             out += step
             if (!step.executed) break
             if (!verify(step)) break
+            if (settle) delay(250)
             val after = port.captureScreen()
             if (changed(snap.nodes, after.nodes) || satisfied(step, after.nodes)) break
+            if (step.tool == "type") break
             note = "${step.parsed.ifBlank { step.action }} → no change"
         }
         return out
@@ -94,12 +161,26 @@ class SkyfallAgent(
     private fun verify(step: StepLog): Boolean =
         maxModelSteps > 1 && (step.tool == "tap" || step.tool == "type")
 
+    private fun sameDraft(expected: UiNode, nodes: List<UiNode>): Boolean =
+        nodes.singleOrNull { it.editable && it.windowId == expected.windowId &&
+            it.packageName == expected.packageName && it.resourceId == expected.resourceId &&
+            it.inputValue == expected.inputValue } != null
+
+    private suspend fun awaitCheck(check: (List<UiNode>) -> Boolean): Boolean {
+        val deadline = System.nanoTime() + StandardEval.FAST_PATH_BUDGET_MS * 1_000_000L
+        do {
+            if (signals.stopped()) return false
+            if (check(port.captureTree())) return true
+            if (!settle) return false
+            delay(100)
+        } while (System.nanoTime() < deadline)
+        return false
+    }
+
     private suspend fun awaitNextClause(nextClause: String) {
-        val deadline = System.currentTimeMillis() + StandardEval.FAST_PATH_BUDGET_MS
-        while (System.currentTimeMillis() < deadline) {
-            if (signals.stopped()) return
-            if (FastPath.match(nextClause, port.captureTree()) != null) return
-            delay(150)
+        delay(120)
+        awaitCheck { nodes ->
+            nodes.isNotEmpty() && (FastPath.isScreenQuestion(nextClause) || FastPath.match(nextClause, nodes) != null)
         }
     }
 
@@ -112,15 +193,18 @@ class SkyfallAgent(
         previous: List<AndySelect.Element>,
         first: Boolean,
     ): StepLog {
-        val nodes = snap.nodes
-        val question = FastPath.isScreenQuestion(clause)
-        if (vision.configured && FastPath.needsPixels(clause, nodes)) {
-            return askVision(command, clause, nodes, stepIndex)
+        suspend fun advice(): StepLog? {
+            if (!first || signals.stopped() || !vision.configured || !vision.navigationAdvice) return null
+            // A model may take seconds. Never send the screen of an app opened in the meantime.
+            val current = port.captureScreen()
+            if (snap.header.packageName != current.header.packageName || snap.nodes != current.nodes) return null
+            return ScreenQuestions.navigationAdvice(command, clause, current, stepIndex, vision, signals)
         }
-        if (question) {
-            return failed(command, stepIndex, Paths.ANDY, "Andy picks an action. It does not describe the screen.")
+        if (!model.ready) return advice() ?: failed(command, stepIndex, Paths.ANDY, "model not ready")
+        val nodes = AndySelect.modelNodes(snap.nodes)
+        if (nodes.isEmpty() && snap.nodes.isNotEmpty()) {
+            return advice() ?: failed(command, stepIndex, Paths.ANDY, "Too many controls. Try naming a visible button.")
         }
-        if (!model.ready) return failed(command, stepIndex, Paths.ANDY, "model not ready")
         val typed = FastPath.draftText(clause).orEmpty()
         val elements = AndySelect.fromNodes(nodes)
         val candidates = AndySelect.candidates(nodes, typed.ifBlank { null }, FastPath.openName(clause))
@@ -138,8 +222,11 @@ class SkyfallAgent(
         val started = System.nanoTime()
         val scores = try {
             model.score(prompt, candidates.map { it.json() })
-        } catch (error: Throwable) {
-            return failed(command, stepIndex, Paths.ANDY, error.message ?: "model failed", prompt = prompt)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            val message = if (signals.stopped()) "stopped" else "Andy couldn't read this screen."
+            return failed(command, stepIndex, Paths.ANDY, message, prompt = prompt)
         }
         val elapsed = (System.nanoTime() - started) / 1_000_000L
         if (signals.stopped()) return failed(command, stepIndex, Paths.ANDY, "stopped", prompt = prompt)
@@ -150,6 +237,9 @@ class SkyfallAgent(
             if (pick.candidate != null) append(" ").append(pick.candidate.json())
         }
         if (!pick.acted || pick.candidate == null) {
+            if (pick.candidate != null) {
+                advice()?.let { return it.copy(totalMs = elapsed + it.totalMs, prompt = prompt, raw = raw) }
+            }
             val percent = "%.0f".format(pick.confidence * 100)
             val message = if (pick.candidate?.op == "handoff") {
                 "Andy handed this step back."
@@ -165,6 +255,9 @@ class SkyfallAgent(
         }
         val action = AndySelect.toAction(pick.candidate, typed)
             ?: return failed(command, stepIndex, Paths.ANDY, "Andy isn't sure, so nothing was tapped.", prompt = prompt, raw = raw)
+        if (last.endsWith("→ no change") && action != AgentAction.Done) {
+            return failed(command, stepIndex, Paths.ANDY, "The screen didn't change. I stopped before tapping again.", prompt, raw)
+        }
         return act(
             command,
             stepIndex,
@@ -179,32 +272,6 @@ class SkyfallAgent(
     private fun missed(step: StepLog): Boolean =
         !step.executed && step.detail != "cancelled" && step.detail != "stopped"
 
-    private suspend fun askVision(
-        command: String,
-        clause: String,
-        nodes: List<UiNode>,
-        stepIndex: Int,
-    ): StepLog {
-        signals.overlay("Vision fallback", clause, null)
-        val answer = vision.ask(clause, UiTreeCompactor.observe(nodes))
-        val text = answer.text.trim()
-        val ok = answer.error == null && text.isNotBlank()
-        return StepLog(
-            command = command,
-            step = stepIndex,
-            path = Paths.VLM,
-            action = if (ok) AgentAction.Answer(text).display() else "answer()",
-            tool = "answer",
-            args = if (ok) mapOf("text" to text) else emptyMap(),
-            ttftMs = 0,
-            totalMs = answer.totalMs,
-            executed = ok,
-            pass = ok,
-            detail = answer.error ?: text,
-            parsed = if (ok) "answer $text" else "",
-        )
-    }
-
     private suspend fun act(
         command: String,
         stepIndex: Int,
@@ -212,14 +279,35 @@ class SkyfallAgent(
         action: AgentAction,
         snap: ScreenSnap,
         trace: Trace,
+        clause: String = "",
         ttftMs: Long = 0,
         modelMs: Long = 0,
     ): StepLog {
         val nodes = snap.nodes
         val started = System.nanoTime()
-        if (WriteActionSafeguard.requiresConfirm(action, nodes)) {
-            signals.overlay("Confirm", action.display(), 5)
+        val target = (action as? AgentAction.Tap)?.let { tap -> nodes.singleOrNull { it.id == tap.nodeId } }
+        if (target != null && WriteActionSafeguard.isPayment(target)) {
+            return failed(command, stepIndex, path, "I can't make payments.")
+        }
+        if (target != null && WriteActionSafeguard.isSubmission(target)) {
+            // A fuzzy match, failed app launch or model guess cannot authorize submission.
+            val submit = FastPath.isSend(clause) || FastPath.isPost(clause)
+            val compose = DraftCommands.isCompose(clause) && DraftCommands.composer(nodes) == action &&
+                nodes.none { it.editable }
+            if (!submit && !compose) return failed(command, stepIndex, path, "Please name the send or post action explicitly.")
+        }
+        var holdMs = 0L
+        val guarded = WriteActionSafeguard.requiresConfirm(action, nodes)
+        if (guarded) {
+            if (path == Paths.ANDY) return failed(command, stepIndex, path, "Please name the write action explicitly.")
+            val preview = when (action) {
+                is AgentAction.Type -> "Type “${action.text}”"
+                else -> "Tap ${target?.label?.ifBlank { target.resourceId } ?: "button"}"
+            }
+            signals.overlay("Confirm", preview, 5)
+            val holdStart = System.nanoTime()
             val allowed = signals.confirm(action)
+            holdMs = (System.nanoTime() - holdStart) / 1_000_000L
             if (!allowed || signals.stopped()) {
                 return step(
                     command, stepIndex, path, action, ttftMs, modelMs, started,
@@ -239,11 +327,16 @@ class SkyfallAgent(
             is AgentAction.Answer -> ExecResult(action.text.isNotBlank(), action.text)
             is AgentAction.Done -> ExecResult(true, "done")
             else -> {
-                signals.overlay(titleFor(path), action.display(), null)
+                signals.overlay(titleFor(path), target?.label?.takeIf { it.isNotBlank() } ?: action.display(), null)
                 port.execute(action, nodes)
             }
         }
-        return step(command, stepIndex, path, action, ttftMs, modelMs, started, result, trace)
+        val checked = if (result.pendingReadback && action is AgentAction.Type) {
+            val expected = nodes.single { it.id == action.nodeId }.copy(inputValue = action.text)
+            if (awaitCheck { sameDraft(expected, it) }) ExecResult(true, action.text)
+            else ExecResult(false, "I couldn't verify the text. Nothing was sent.")
+        } else result
+        return step(command, stepIndex, path, action, ttftMs, modelMs, started, checked, trace, holdMs)
     }
 
     private fun step(
@@ -256,9 +349,10 @@ class SkyfallAgent(
         started: Long,
         result: ExecResult,
         trace: Trace,
+        holdMs: Long = 0,
     ): StepLog {
         val total = modelMs + ((System.nanoTime() - started) / 1_000_000L)
-        val pass = result.ok && (path != Paths.FAST || total < StandardEval.FAST_PATH_BUDGET_MS)
+        val pass = result.ok && (path != Paths.FAST || total - holdMs < StandardEval.FAST_PATH_BUDGET_MS)
         val detail = when {
             action is AgentAction.Tap && result.ok -> result.detail.ifBlank { action.display() }
             else -> result.detail.ifBlank { action.display() }

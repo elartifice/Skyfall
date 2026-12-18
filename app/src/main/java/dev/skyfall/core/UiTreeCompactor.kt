@@ -1,7 +1,7 @@
 package dev.skyfall.core
 
 object UiTreeCompactor {
-    const val DEFAULT_MAX_NODES = 40
+    const val DEFAULT_MAX_NODES = 160
     private const val LABEL_LIMIT = 60
 
     private val containers = setOf(
@@ -32,27 +32,38 @@ object UiTreeCompactor {
         val enriched = enrich(root)
         val kept = ArrayList<RawNode>()
         fun visit(node: RawNode, ancestorLabel: String?, inList: Boolean, depth: Int) {
-            if (kept.size >= maxNodes) return
             if (!node.visible) {
                 node.children.forEach { visit(it, ancestorLabel, inList, depth + 1) }
                 return
             }
             val label = displayLabel(node)
-            val covered = !node.clickable && !node.editable && !node.scrollable &&
+            val preserve = node.resourceId.endsWith("contact_name") ||
+                node.resourceId in setOf("conversation_row_name", "msg_from_tv", "group_icon", "group_photo")
+            val covered = !preserve && !node.clickable && !node.editable && !node.scrollable &&
                 ancestorLabel != null &&
                 label.isNotBlank() &&
                 ancestorLabel.lowercase().contains(label.lowercase())
-            val keep = !covered && shouldKeep(node)
+            val keep = preserve || !covered && shouldKeep(node)
             if (keep) kept += node.copy(depth = depth)
             val nextAncestor = if (keep && label.isNotBlank()) label else ancestorLabel
             val childInList = inList || shortClass(node.className) in lists
             node.children.forEach { visit(it, nextAncestor, childInList, depth + 1) }
         }
         visit(enriched, null, inList = false, depth = 0)
-        val ordered = if (kept.any { !it.bounds.isEmpty }) {
-            kept.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+        // A long timeline can place the composer after dozens of message rows.
+        // Keep actionable controls before trimming passive text, then restore screen order.
+        val selected = if (kept.size <= maxNodes) kept else kept.sortedBy {
+            when {
+                it.editable || it.focused || it.resourceId.endsWith("contact_name") -> 0
+                it.checkable || it.selected || it.resourceId.contains("send") -> 1
+                it.clickable -> 2
+                else -> 3
+            }
+        }.take(maxNodes)
+        val ordered = if (selected.any { !it.bounds.isEmpty }) {
+            selected.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
         } else {
-            kept
+            selected
         }
         return ordered.mapIndexed { index, node -> toUi(index + 1, node) }
     }
@@ -89,7 +100,7 @@ object UiTreeCompactor {
         node.editable -> "field"
         node.checkable || classHas(node, "Switch", "CheckBox", "RadioButton", "CompoundButton") -> "switch"
         classHas(node, "Tab", "NavigationBar") ||
-            node.contentDescription.endsWith("tab", ignoreCase = true) -> "tab"
+            node.resourceId.startsWith("tab_menu_") || node.contentDescription.endsWith("tab", ignoreCase = true) -> "tab"
         inList && node.clickable -> "item"
         node.clickable -> "button"
         node.scrollable -> "list"
@@ -113,12 +124,15 @@ object UiTreeCompactor {
         bounds = node.bounds,
         depth = node.depth,
         resourceId = node.resourceId,
+        windowId = node.windowId,
+        enabled = node.enabled,
+        inputValue = if (node.editable) node.text else "",
     )
 
     private fun enrich(node: RawNode, inList: Boolean = false): RawNode {
         val childInList = inList || shortClass(node.className) in lists
         val children = node.children.map { enrich(it, childInList) }
-        val merged = if ((node.clickable || node.editable) && node.text.isBlank()) {
+        val merged = if (node.clickable && !node.editable && node.text.isBlank()) {
             collectText(children)
                 .map { collapse(it) }
                 .filter { it.isNotBlank() }
@@ -140,6 +154,7 @@ object UiTreeCompactor {
         val out = ArrayList<String>()
         fun walk(node: RawNode) {
             if (node.clickable || node.editable) return
+            if (!node.visible) { node.children.forEach { walk(it) }; return }
             when {
                 node.text.isNotBlank() -> out += node.text.trim()
                 node.contentDescription.isNotBlank() -> out += node.contentDescription.trim()

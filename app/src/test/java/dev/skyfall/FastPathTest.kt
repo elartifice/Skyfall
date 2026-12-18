@@ -32,7 +32,7 @@ class FastPathTest {
         )
         assertEquals(listOf("open network and internet"), FastPath.splitClauses("open network and internet"))
         assertEquals(
-            listOf("open X", "tap compose", "type how amazing Skyfall is", "tap post"),
+            listOf("open X", "tap compose", "type \"how amazing Skyfall is\""),
             FastPath.splitClauses("write a post on X saying how amazing Skyfall is"),
         )
         assertEquals(

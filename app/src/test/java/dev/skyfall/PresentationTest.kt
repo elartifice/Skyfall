@@ -22,6 +22,9 @@ class PresentationTest {
         assertEquals(StepCopy.Scrolled(up = true), StepPhrase.of(step("scroll", mapOf("direction" to "up"), "up")))
         assertEquals(StepCopy.Typed("hello"), StepPhrase.of(step("type", mapOf("text" to "hello"), "field")))
         assertEquals(StepCopy.Back, StepPhrase.of(step("back", emptyMap(), "back")))
+        assertEquals(StepCopy.Home, StepPhrase.of(step("home", emptyMap(), "home")))
+        assertEquals(StepCopy.Done, StepPhrase.of(step("done", emptyMap(), "done")))
+        assertEquals(StepCopy.Typed("cancelled"), StepPhrase.of(step("type", mapOf("text" to "cancelled"), "cancelled")))
         assertEquals(
             StepCopy.OpenedSettings("Bluetooth"),
             StepPhrase.of(step("openSettings", mapOf("action" to SettingsIntents.BLUETOOTH), SettingsIntents.BLUETOOTH)),
@@ -29,6 +32,7 @@ class PresentationTest {
         assertEquals(StepCopy.Answer("Clock is open."), StepPhrase.of(step("answer", mapOf("text" to "Clock is open."), "Clock is open.")))
         assertEquals(StepCopy.Cancelled, StepPhrase.of(step("tap", emptyMap(), "cancelled", executed = false)))
         assertEquals(StepCopy.Failed, StepPhrase.of(step("openApp", mapOf("name" to "Nope"), "no app named Nope", executed = false)))
+        assertEquals(StepCopy.Failed, StepPhrase.of(step("answer", emptyMap(), "No vision key", executed = false)))
     }
 
     @Test

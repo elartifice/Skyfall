@@ -19,6 +19,8 @@ if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
     set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+i8mm" CACHE STRING "" FORCE)
 endif()
 
+# Keep CPU kernels optimized when running real model tests on a debug APK.
+add_compile_options("$<$<CONFIG:Debug>:-O3>")
 add_subdirectory(${LLAMA_SRC} llama_build EXCLUDE_FROM_ALL)
 
 add_library(skyfall_llama SHARED skyfall_llama.cpp)
