@@ -84,9 +84,10 @@ object UiTreeCompactor {
         // A tab is often a clickable parent whose visible word ("ALARM") sits on a
         // non-clickable child. Put that word on the parent so the tap hits it.
         val inherited = collectText(children)
-            .distinct()
+            .map { collapse(it) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
             .joinToString(" ")
-            .let { collapse(it) }
             .take(80)
         if (inherited.isBlank()) return node.copy(children = children)
         return node.copy(children = children, text = inherited)

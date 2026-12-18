@@ -1,8 +1,71 @@
+import java.io.File
+import java.util.Base64
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+private data class ReleaseSigning(
+    val file: File,
+    val storePassword: String,
+    val keyPassword: String,
+)
+
+private fun envText(name: String): String = System.getenv(name)?.trim().orEmpty()
+
+// CI passes the keystore as base64. Absent locally, release builds use the debug key.
+private val releaseSigning: ReleaseSigning? = run {
+    val encoded = envText("SKYFALL_KEYSTORE_BASE64")
+    val storePassword = envText("SKYFALL_KEYSTORE_PASSWORD")
+    val keyPassword = envText("SKYFALL_KEY_PASSWORD")
+    val present = listOf(encoded, storePassword, keyPassword).map { it.isNotEmpty() }
+    when {
+        present.none { it } -> null
+        present.any { !it } -> error(
+            "Release signing needs SKYFALL_KEYSTORE_BASE64, SKYFALL_KEYSTORE_PASSWORD, and SKYFALL_KEY_PASSWORD together.",
+        )
+        else -> {
+            val file = File(System.getProperty("java.io.tmpdir"), "skyfall-release.jks")
+            try {
+                file.writeBytes(Base64.getDecoder().decode(encoded.replace(Regex("\\s"), "")))
+            } catch (_: IllegalArgumentException) {
+                error("SKYFALL_KEYSTORE_BASE64 is not valid base64.")
+            }
+            file.setReadable(false, false)
+            file.setReadable(true, true)
+            file.setWritable(false, false)
+            file.setWritable(true, true)
+            ReleaseSigning(file, storePassword, keyPassword)
+        }
+    }
+}
+
+private fun gitRevCount(rev: String): Int? {
+    val process = ProcessBuilder("git", "rev-list", "--count", rev)
+        .directory(rootProject.projectDir)
+        .redirectError(ProcessBuilder.Redirect.DISCARD)
+        .start()
+    val text = process.inputStream.bufferedReader().readText().trim()
+    if (process.waitFor() != 0) return null
+    return text.toIntOrNull()
+}
+
+// CI passes SKYFALL_VERSION_CODE from `git rev-list --count HEAD` on the built
+// commit (full history). A local build on a feature branch uses origin/main + 1,
+// which is the count of the squash-merge commit on main.
+private fun skyfallVersionCode(): Int {
+    val fromEnv = envText("SKYFALL_VERSION_CODE")
+    val code = if (fromEnv.isNotEmpty()) {
+        fromEnv.toIntOrNull() ?: error("SKYFALL_VERSION_CODE must be an integer")
+    } else {
+        val head = gitRevCount("HEAD") ?: error("git rev-list --count HEAD failed")
+        val main = gitRevCount("origin/main")
+        if (main != null && head != main) main + 1 else head
+    }
+    if (code <= 1 || code > 2_100_000_000) error("versionCode $code must be greater than 1")
+    return code
 }
 
 android {
@@ -13,16 +76,33 @@ android {
         applicationId = "dev.skyfall"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = skyfallVersionCode()
+        versionName = envText("SKYFALL_VERSION_NAME").ifEmpty { "0.1.${skyfallVersionCode()}" }
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("release") {
+                storeFile = releaseSigning.file
+                storePassword = releaseSigning.storePassword
+                keyAlias = "skyfall"
+                keyPassword = releaseSigning.keyPassword
+                storeType = "JKS"
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = if (releaseSigning != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -33,6 +113,15 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            if (providers.gradleProperty("uiShots").orNull != "true") {
+                it.filter.excludeTestsMatching("dev.skyfall.ui.UiShots")
+            }
+        }
     }
 
     packaging {
@@ -63,4 +152,8 @@ dependencies {
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    implementation("androidx.compose.ui:ui-tooling-preview")
 }

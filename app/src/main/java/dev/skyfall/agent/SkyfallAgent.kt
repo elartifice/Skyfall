@@ -2,11 +2,13 @@ package dev.skyfall.agent
 
 import dev.skyfall.core.AgentAction
 import dev.skyfall.core.AgentModelBackend
+import dev.skyfall.core.AnswerText
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.FastPath
 import dev.skyfall.core.ModelResponse
 import dev.skyfall.core.Paths
+import dev.skyfall.core.RawLog
 import dev.skyfall.core.RouterPrompt
 import dev.skyfall.core.RunSignals
 import dev.skyfall.core.StandardEval
@@ -34,11 +36,18 @@ class SkyfallAgent(
             if (signals.stopped()) break
             val nodes = port.captureTree()
             val fast = FastPath.match(clause, nodes)
-            val step = if (fast != null) {
+            val attempted = if (fast != null) {
                 signals.overlay("Fast path", fast.display(), null)
                 act(command, steps.size + 1, Paths.FAST, fast, nodes, ttftMs = 0, modelMs = 0)
             } else {
+                null
+            }
+            // A fast-path miss (no app, no node, click failed) is not the end of the step.
+            // Cancel and an explicit stop stay as the user left them.
+            val step = if (attempted == null || missed(attempted)) {
                 routeWithModel(command, clause, nodes, steps.size + 1)
+            } else {
+                attempted
             }
             steps += step
             if (!step.executed) break
@@ -80,27 +89,33 @@ class SkyfallAgent(
             RouterPrompt.user(clause, UiTreeCompactor.serialize(nodes)),
         )
         if (signals.stopped()) return failed(command, stepIndex, Paths.GEMMA, "stopped", response)
-        val action = actionFrom(response, question)
+        val action = actionFrom(response, clause)
         if (action == null) {
             if (question && vision.configured) return askVision(command, clause, nodes, stepIndex)
             return failed(
                 command,
                 stepIndex,
                 Paths.GEMMA,
-                response.error ?: "no tool call",
+                RawLog.withRaw(response.error ?: "no tool call", response.text),
                 response,
             )
         }
         return act(command, stepIndex, Paths.GEMMA, action, nodes, response.ttftMs, response.totalMs)
     }
 
-    private fun actionFrom(response: ModelResponse, question: Boolean): AgentAction? {
-        val parsed = response.calls.firstOrNull()?.let { ToolCallParser.toAction(it) }
-        if (parsed != null) return parsed
-        if (question && response.error == null && response.text.isNotBlank()) {
-            return AgentAction.Answer(response.text.trim())
+    private fun missed(step: StepLog): Boolean =
+        !step.executed && step.detail != "cancelled" && step.detail != "stopped"
+
+    private fun actionFrom(response: ModelResponse, clause: String): AgentAction? {
+        val question = FastPath.isScreenQuestion(clause)
+        for (call in response.calls) {
+            val action = ToolCallParser.toAction(call)
+            if (action is AgentAction.Answer && AnswerText.isEcho(action.text, clause)) continue
+            return action
         }
-        return null
+        if (!question || response.error != null) return null
+        val text = AnswerText.fromModel(response.text, clause) ?: return null
+        return AgentAction.Answer(text)
     }
 
     private suspend fun askVision(

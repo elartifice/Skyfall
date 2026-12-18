@@ -9,11 +9,12 @@ object ToolCallParser {
     private val reserved = setOf("name", "tool", "arguments", "parameters", "args", "function", "tool_calls")
 
     fun parse(raw: String): ParseOutcome {
+        val calls = ArrayList<ParsedToolCall>()
+        calls += gemmaCalls(raw)
         val slices = slices(raw)
-        if (slices.isEmpty()) {
+        if (slices.isEmpty() && calls.isEmpty()) {
             return ParseOutcome(emptyList(), syntaxOk = false, error = "no json")
         }
-        val calls = ArrayList<ParsedToolCall>()
         var syntaxError = false
         for (slice in slices) {
             if (hasLooseNumber(slice)) {
@@ -28,38 +29,42 @@ object ToolCallParser {
             calls += harvest(element)
         }
         val unique = calls.distinctBy { it.name to it.arguments }
-        val syntaxOk = !syntaxError
+        val syntaxOk = unique.isNotEmpty() || !syntaxError
         val error = when {
+            unique.isNotEmpty() -> null
             syntaxError -> "invalid json"
-            unique.isEmpty() -> "schema"
-            else -> null
+            else -> "schema"
         }
         return ParseOutcome(unique, syntaxOk, error)
     }
 
     fun validate(name: String, arguments: Map<String, Any?>): ParsedToolCall? {
+        val tool = canonicalTool(name)
+        val args = LinkedHashMap<String, Any?>().apply {
+            arguments.forEach { (key, value) -> put(canonicalArg(key), value) }
+        }
         val normalized = LinkedHashMap<String, String>()
         fun takeInt(key: String): Boolean {
-            val value = asIntString(arguments[key]) ?: return false
+            val value = asIntString(args[key]) ?: return false
             normalized[key] = value
             return true
         }
         fun takeText(key: String, allowBlank: Boolean): Boolean {
-            val value = asText(arguments[key]) ?: return false
+            val value = asText(args[key]) ?: return false
             if (!allowBlank && value.isBlank()) return false
             normalized[key] = value
             return true
         }
-        val ok = when (name) {
-            "tap" -> arguments.keys == setOf("nodeId") && takeInt("nodeId")
-            "scroll" -> arguments.keys == setOf("direction") && takeDirection(arguments["direction"], normalized)
-            "type" -> arguments.keys == setOf("nodeId", "text") && takeInt("nodeId") && takeText("text", allowBlank = true)
-            "back" -> arguments.isEmpty()
-            "openApp" -> arguments.keys == setOf("name") && takeText("name", allowBlank = false)
-            "answer" -> arguments.keys == setOf("text") && takeText("text", allowBlank = false)
+        val ok = when (tool) {
+            "tap" -> args.keys == setOf("nodeId") && takeInt("nodeId")
+            "scroll" -> args.keys == setOf("direction") && takeDirection(args["direction"], normalized)
+            "type" -> args.keys == setOf("nodeId", "text") && takeInt("nodeId") && takeText("text", allowBlank = true)
+            "back" -> args.isEmpty()
+            "openApp" -> args.keys == setOf("name") && takeText("name", allowBlank = false)
+            "answer" -> args.keys == setOf("text") && takeText("text", allowBlank = false)
             else -> false
         }
-        return if (ok) ParsedToolCall(name, normalized) else null
+        return if (ok) ParsedToolCall(tool, normalized) else null
     }
 
     fun toAction(call: ParsedToolCall): AgentAction = when (call.name) {
@@ -73,6 +78,74 @@ object ToolCallParser {
         "openApp" -> AgentAction.OpenApp(call.arguments.getValue("name"))
         "answer" -> AgentAction.Answer(call.arguments.getValue("text"))
         else -> error("unknown tool ${call.name}")
+    }
+
+    private val gemmaCall = Regex("""call:([A-Za-z_][A-Za-z0-9_]*)\{([^{}]*)\}""")
+
+    /**
+     * Gemma 4 writes `<|tool_call>call:tap{nodeId:<|"|>3<|"|>}<tool_call|>` when the
+     * SDK does not lift the call into [com.google.ai.edge.litertlm.Message.toolCalls].
+     */
+    private fun gemmaCalls(raw: String): List<ParsedToolCall> {
+        val cleaned = raw
+            .replace("<|\"|>", "\"")
+            .replace("<|tool_call>", " ")
+            .replace("<tool_call|>", " ")
+        return gemmaCall.findAll(cleaned).mapNotNull { match ->
+            validate(match.groupValues[1], gemmaArgs(match.groupValues[2]))
+        }.toList()
+    }
+
+    private fun gemmaArgs(body: String): Map<String, Any?> {
+        val args = LinkedHashMap<String, Any?>()
+        var index = 0
+        val source = body.trim()
+        while (index < source.length) {
+            val colon = source.indexOf(':', index)
+            if (colon < 0) break
+            val key = source.substring(index, colon).trim().trim(',')
+            if (key.isEmpty()) break
+            index = colon + 1
+            while (index < source.length && source[index].isWhitespace()) index++
+            if (index >= source.length) break
+            val value: String
+            if (source[index] == '"') {
+                val end = quotedEnd(source, index)
+                value = if (end < 0) source.substring(index + 1) else source.substring(index + 1, end)
+                index = if (end < 0) source.length else end + 1
+            } else {
+                val comma = source.indexOf(',', index)
+                val end = if (comma < 0) source.length else comma
+                value = source.substring(index, end).trim()
+                index = if (comma < 0) source.length else comma + 1
+            }
+            args[key] = value
+            while (index < source.length && (source[index] == ',' || source[index].isWhitespace())) index++
+        }
+        return args
+    }
+
+    private fun quotedEnd(source: String, open: Int): Int {
+        var escape = false
+        for (i in open + 1 until source.length) {
+            val c = source[i]
+            when {
+                escape -> escape = false
+                c == '\\' -> escape = true
+                c == '"' -> return i
+            }
+        }
+        return -1
+    }
+
+    private fun canonicalTool(name: String): String = when (val trimmed = name.trim()) {
+        "open_app", "open-app" -> "openApp"
+        else -> trimmed
+    }
+
+    private fun canonicalArg(key: String): String = when (key) {
+        "node_id", "nodeid" -> "nodeId"
+        else -> key
     }
 
     private fun takeDirection(value: Any?, into: MutableMap<String, String>): Boolean {

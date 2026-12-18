@@ -2,6 +2,8 @@ package dev.skyfall
 
 import dev.skyfall.core.AgentAction
 import dev.skyfall.core.FastPath
+import dev.skyfall.core.NodeLabels
+import dev.skyfall.core.SettingsIntents
 import dev.skyfall.core.UiNode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -40,6 +42,20 @@ class FastPathTest {
     }
 
     @Test
+    fun mapsSettingsPhrasesToIntentsAndLeavesTheSettingsAppAlone() {
+        assertEquals(AgentAction.OpenSettings(SettingsIntents.BLUETOOTH), FastPath.match("open Bluetooth settings", emptyList()))
+        assertEquals(AgentAction.OpenSettings(SettingsIntents.WIFI), FastPath.match("open wi-fi", emptyList()))
+        assertEquals(AgentAction.OpenSettings(SettingsIntents.WIFI), FastPath.match("please open the wifi settings", emptyList()))
+        assertEquals(AgentAction.OpenSettings(SettingsIntents.NETWORK), FastPath.match("open network and internet", emptyList()))
+        assertEquals(AgentAction.OpenSettings(SettingsIntents.DISPLAY), FastPath.match("open display settings", emptyList()))
+        assertEquals(AgentAction.OpenSettings(SettingsIntents.SOUND), FastPath.match("open sound", emptyList()))
+        assertEquals(AgentAction.OpenSettings(SettingsIntents.BATTERY), FastPath.match("open battery settings", emptyList()))
+        assertEquals(AgentAction.OpenSettings(SettingsIntents.LOCATION), FastPath.match("open location", emptyList()))
+        assertEquals(AgentAction.OpenApp("Settings"), FastPath.match("Open Settings", emptyList()))
+        assertNull(SettingsIntents.resolve("Clock"))
+    }
+
+    @Test
     fun tapsTheBestVisibleLabel() {
         val nodes = listOf(
             node(1, "Network & internet"),
@@ -55,6 +71,21 @@ class FastPathTest {
         val nodes = listOf(node(1, "Save draft"), node(2, "Save file"))
         assertNull(FastPath.match("tap Save", nodes))
         assertEquals(AgentAction.Tap(2), FastPath.match("tap Save file", nodes))
+    }
+
+    @Test
+    fun tapsPixelClockAlarmTabInsteadOfNearbyAlarmWords() {
+        val (text, description) = NodeLabels.textAndDescription("", "", "Alarm", "")
+        assertEquals("", text)
+        assertEquals("Alarm", description)
+        val nodes = listOf(
+            node(1, "Add alarm"),
+            node(2, "Alarm volume"),
+            node(3, "Alarms", contentDescription = "Alarm"),
+            node(4, "", contentDescription = "Alarm tab"),
+        )
+        assertEquals(AgentAction.Tap(3), FastPath.match("tap Alarm", nodes))
+        assertEquals(AgentAction.Tap(4), FastPath.match("tap Alarm", listOf(nodes[1], nodes[3])))
     }
 
     @Test
@@ -79,11 +110,16 @@ class FastPathTest {
         assertTrue(FastPath.needsPixels("what color is the icon on the screen", listOf(node(1, "A"), node(2, "B"))))
     }
 
-    private fun node(id: Int, text: String, editable: Boolean = false) = UiNode(
+    private fun node(
+        id: Int,
+        text: String,
+        editable: Boolean = false,
+        contentDescription: String = "",
+    ) = UiNode(
         id = id,
         className = if (editable) "EditText" else "Button",
         text = text,
-        contentDescription = "",
+        contentDescription = contentDescription,
         clickable = true,
         editable = editable,
         scrollable = false,

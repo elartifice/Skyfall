@@ -3,19 +3,25 @@ package dev.skyfall
 import dev.skyfall.agent.SkyfallAgent
 import dev.skyfall.core.AgentAction
 import dev.skyfall.core.AgentModelBackend
+import dev.skyfall.core.AnswerText
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.JsonSelfTest
 import dev.skyfall.core.ModelResponse
 import dev.skyfall.core.NoVision
 import dev.skyfall.core.Paths
+import dev.skyfall.core.RawLog
 import dev.skyfall.core.RoutingConfig
 import dev.skyfall.core.RunSignals
+import dev.skyfall.core.SettingsIntents
 import dev.skyfall.core.StandardEval
 import dev.skyfall.core.StepLog
+import dev.skyfall.core.Ttft
+import dev.skyfall.core.TurnText
 import dev.skyfall.core.UiNode
 import dev.skyfall.core.VisionAnswer
 import dev.skyfall.core.VisionFallback
+import dev.skyfall.core.VoiceLoop
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,6 +64,64 @@ class AgentRoutingTest {
         assertTrue(StandardEval.judge("go-back", back))
         assertEquals(Paths.FAST, network.first().path)
         assertTrue(network.all { it.totalMs < StandardEval.FAST_PATH_BUDGET_MS })
+    }
+
+    @Test
+    fun failedFastPathFallsThroughAndSettingsIntentsDoNot() = runBlocking {
+        var opens = 0
+        val port = object : DevicePort {
+            override fun captureTree() = emptyList<UiNode>()
+            override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult = when (action) {
+                is AgentAction.OpenApp -> {
+                    opens++
+                    if (opens == 1) ExecResult(false, "no app named ${action.name}") else ExecResult(true, action.name)
+                }
+                is AgentAction.OpenSettings -> ExecResult(true, action.intentAction)
+                else -> ExecResult(true, action.display())
+            }
+        }
+        val model = FakeModel {
+            ModelResponse(
+                text = "",
+                calls = listOf(dev.skyfall.core.ParsedToolCall("openApp", mapOf("name" to "Settings"))),
+                jsonValid = true,
+                ttftMs = 12,
+                totalMs = 40,
+            )
+        }
+        val missed = SkyfallAgent(port, model, NoVision, ImmediateSignals, settle = false)
+            .run("open Not A Real App")
+        assertEquals(1, model.calls)
+        assertEquals(Paths.GEMMA, missed.single().path)
+        assertTrue(missed.single().executed)
+
+        val settings = SkyfallAgent(port, BoomModel(), NoVision, ImmediateSignals, settle = false)
+            .run("open Bluetooth settings")
+        assertEquals(Paths.FAST, settings.single().path)
+        assertEquals(SettingsIntents.BLUETOOTH, settings.single().args["action"])
+        assertTrue(settings.single().executed)
+    }
+
+    @Test
+    fun screenQuestionIgnoresAnEchoedQuestionAndKeepsTheAnswer() = runBlocking {
+        val echo = FakeModel {
+            ModelResponse("What is on this screen?", emptyList(), false, 20, 100)
+        }
+        val echoed = SkyfallAgent(ScriptedPort(listOf(listOf(node(1, "Clock")))), echo, NoVision, ImmediateSignals, settle = false)
+            .run("What is on this screen?")
+        assertFalse(echoed.single().pass)
+        assertTrue(echoed.single().detail.contains("no tool call"))
+        assertTrue(echoed.single().detail.contains("What is on this screen?"))
+        assertTrue(echoed.single().detail.length <= "no tool call: ".length + RawLog.LIMIT + 1)
+
+        val mixed = FakeModel {
+            ModelResponse("What is on this screen?\nA clock with an Alarm tab", emptyList(), false, 20, 100)
+        }
+        val answered = SkyfallAgent(ScriptedPort(listOf(listOf(node(1, "Clock")))), mixed, NoVision, ImmediateSignals, settle = false)
+            .run("What is on this screen?")
+        assertEquals("A clock with an Alarm tab", answered.single().args["text"])
+        assertTrue(StandardEval.judge("screen-qa", answered))
+        assertFalse(AnswerText.isEcho(answered.single().args.getValue("text"), "What is on this screen?"))
     }
 
     @Test
@@ -134,6 +198,29 @@ class AgentRoutingTest {
     }
 
     @Test
+    fun ttftIgnoresAZeroBenchmarkAndTurnTextKeepsStreamingChunks() {
+        assertEquals(1_250L, Ttft.resolveMs(1.25, 0))
+        assertEquals(400L, Ttft.resolveMs(0.0, 400))
+        assertEquals(400L, Ttft.resolveMs(null, 400))
+        assertEquals(0L, Ttft.resolveMs(0.0, 0))
+        assertEquals("hello", TurnText.absorb("hel", "lo"))
+        assertEquals("hello", TurnText.absorb("hel", "hello"))
+        assertEquals("hello", TurnText.absorb("hello", "hello"))
+    }
+
+    @Test
+    fun voiceLoopStopsOnStopOrParaAndAfterThirtySecondsQuiet() {
+        assertTrue(VoiceLoop.isStop("stop"))
+        assertTrue(VoiceLoop.isStop("Para."))
+        assertFalse(VoiceLoop.isStop("stopwatch"))
+        assertTrue(VoiceLoop.isSilence(6))
+        assertTrue(VoiceLoop.isSilence(7))
+        assertFalse(VoiceLoop.isSilence(9))
+        assertFalse(VoiceLoop.silenceExceeded(1_000L, 30_000L))
+        assertTrue(VoiceLoop.silenceExceeded(1_000L, 31_000L))
+    }
+
+    @Test
     fun jsonSelfTestGradesSchemaAndLatencyFields() {
         val probe = JsonSelfTest.probes.first { it.id == "tap" }
         val good = JsonSelfTest.grade(
@@ -177,6 +264,7 @@ class AgentRoutingTest {
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult = when (action) {
             is AgentAction.Tap -> ExecResult(true, nodes.first { it.id == action.nodeId }.label)
             is AgentAction.OpenApp -> ExecResult(true, action.name)
+            is AgentAction.OpenSettings -> ExecResult(true, action.intentAction)
             is AgentAction.Scroll -> ExecResult(true, action.direction)
             is AgentAction.Back -> ExecResult(true, "back")
             is AgentAction.Type -> ExecResult(true, action.text)

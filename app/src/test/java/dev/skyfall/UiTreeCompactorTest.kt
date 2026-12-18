@@ -32,6 +32,41 @@ class UiTreeCompactorTest {
     }
 
     @Test
+    fun pixelClockCopiesAHiddenAlarmLabelOntoTheTab() {
+        val tab = RawNode(
+            className = "com.google.android.material.navigation.NavigationBarItemView",
+            text = "",
+            contentDescription = "",
+            clickable = true,
+            editable = false,
+            scrollable = false,
+            children = listOf(
+                RawNode(
+                    className = "android.widget.TextView",
+                    text = "ALARM",
+                    contentDescription = "",
+                    clickable = false,
+                    editable = false,
+                    scrollable = false,
+                    visible = false,
+                ),
+                RawNode(
+                    className = "android.widget.TextView",
+                    text = "Alarm",
+                    contentDescription = "",
+                    clickable = false,
+                    editable = false,
+                    scrollable = false,
+                ),
+            ),
+        )
+        val nodes = UiTreeCompactor.compact(tab)
+        assertEquals(1, nodes.size)
+        assertEquals("ALARM", nodes[0].text)
+        assertTrue(nodes[0].clickable)
+    }
+
+    @Test
     fun clickableParentKeepsNonClickableChildLabel() {
         val tab = RawNode(
             className = "android.view.View",

@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      SKYFALL_KEYSTORE_BASE64: ${{ secrets.SKYFALL_KEYSTORE_BASE64 }}
+      SKYFALL_KEYSTORE_PASSWORD: ${{ secrets.SKYFALL_KEYSTORE_PASSWORD }}
+      SKYFALL_KEY_PASSWORD: ${{ secrets.SKYFALL_KEY_PASSWORD }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version from commit count
+        run: |
+          set -eu
+          CODE=$(git rev-list --count HEAD)
+          test "$CODE" -gt 1
+          echo "SKYFALL_VERSION_CODE=${CODE}" >> "$GITHUB_ENV"
+          echo "SKYFALL_VERSION_NAME=0.1.${CODE}" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Require release signing secrets
+        run: |
+          set -eu
+          test -n "$SKYFALL_KEYSTORE_BASE64" || { echo "Missing GitHub secret SKYFALL_KEYSTORE_BASE64"; exit 1; }
+          test -n "$SKYFALL_KEYSTORE_PASSWORD" || { echo "Missing GitHub secret SKYFALL_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$SKYFALL_KEY_PASSWORD" || { echo "Missing GitHub secret SKYFALL_KEY_PASSWORD"; exit 1; }
+
+      - name: Install Android SDK
+        run: |
+          set -eu
+          SDK="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          downloaded=""
+          for candidate in \
+            "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip" \
+            "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" \
+            "https://dl.google.com/android/repository/commandlinetools-linux-10406996_latest.zip"
+          do
+            if curl -fL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/cmdtools.zip" "$candidate"; then
+              downloaded="$candidate"
+              break
+            fi
+          done
+          test -n "$downloaded"
+          unzip -q "$RUNNER_TEMP/cmdtools.zip" -d "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/cmdline-tools" "$SDK/cmdline-tools/latest"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          set +e
+          yes | "$SM" --sdk_root="$SDK" --licenses >/tmp/sdk-licenses.log
+          yes | "$SM" --sdk_root="$SDK" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "build-tools;36.0.0" \
+            "build-tools;36.1.0" \
+            "platform-tools"
+          status=$?
+          set -e
+          test "$status" -eq 0
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK" > local.properties
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Release APK
+        run: ./gradlew assembleRelease
+
+      - name: Reject a debug signature
+        run: |
+          set -eu
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          CERTS=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
+          "$CERTS" verify --print-certs "$APK" | tee /tmp/apk-certs.txt
+          if grep -q "Android Debug" /tmp/apk-certs.txt; then
+            echo "Refusing to publish a debug-signed APK."
+            exit 1
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cp app/build/outputs/apk/release/app-release.apk skyfall.apk
+          SUM=$(sha256sum skyfall.apk | awk '{print $1}')
+          NOTES=$(mktemp)
+          printf '%s\n' \
+            "Skyfall ${SKYFALL_VERSION_NAME}" \
+            "" \
+            "versionCode ${SKYFALL_VERSION_CODE}" \
+            "sha256 ${SUM}" \
+            "" \
+            "Install from the Update button in the app. The Gemma model under Android/data/dev.skyfall/files/models is not in this APK and is left in place." \
+            > "$NOTES"
+          if gh release view "$SKYFALL_VERSION_CODE" >/dev/null 2>&1; then
+            gh release upload "$SKYFALL_VERSION_CODE" skyfall.apk --clobber
+          else
+            gh release create "$SKYFALL_VERSION_CODE" skyfall.apk \
+              --title "Skyfall ${SKYFALL_VERSION_NAME}" \
+              --notes-file "$NOTES" \
+              --target "$GITHUB_SHA"
+          fi

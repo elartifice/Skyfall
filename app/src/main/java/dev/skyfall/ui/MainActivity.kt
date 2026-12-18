@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import dev.skyfall.SkyfallApp
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -21,6 +22,16 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         applyCommand(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        SkyfallApp.from(this).runtime.onActivityResume(this)
+    }
+
+    override fun onPause() {
+        SkyfallApp.from(this).runtime.onActivityPause()
+        super.onPause()
     }
 
     private fun applyCommand(intent: Intent) {
