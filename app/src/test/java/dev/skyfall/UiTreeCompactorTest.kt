@@ -28,7 +28,7 @@ class UiTreeCompactorTest {
             ),
         )
         val nodes = UiTreeCompactor.compact(root)
-        assertEquals("[1] Button | Settings | clickable", UiTreeCompactor.serialize(nodes))
+        assertEquals("[1] button \"Settings\"", UiTreeCompactor.serialize(nodes))
     }
 
     @Test
@@ -121,11 +121,21 @@ class UiTreeCompactorTest {
                 ),
             ),
         )
-        val nodes = UiTreeCompactor.compact(row)
-        assertEquals(1, nodes.size)
-        assertEquals("Network & internet Wi-Fi, mobile", nodes[0].text)
-        assertTrue(nodes[0].clickable)
-        assertEquals("[1] LinearLayout | Network & internet Wi-Fi, mobile | clickable", UiTreeCompactor.serialize(nodes))
+        val list = RawNode(
+            className = "androidx.recyclerview.widget.RecyclerView",
+            text = "",
+            contentDescription = "",
+            clickable = false,
+            editable = false,
+            scrollable = true,
+            children = listOf(row),
+        )
+        val nodes = UiTreeCompactor.compact(list)
+        val item = nodes.first { it.clickable }
+        assertEquals("Network & internet · Wi-Fi, mobile", item.text)
+        assertEquals("item", item.role)
+        assertEquals("[${item.id}] item \"Network & internet · Wi-Fi, mobile\"", UiTreeCompactor.serialize(nodes))
+        assertTrue(!UiTreeCompactor.serialize(nodes).contains("RecyclerView"))
     }
 
     @Test
@@ -151,7 +161,7 @@ class UiTreeCompactorTest {
             ),
         )
         val line = UiTreeCompactor.serialize(UiTreeCompactor.compact(root))
-        assertEquals("[1] EditText | Search | clickable+editable", line)
+        assertEquals("[1] field \"Search\"", line)
     }
 
     @Test
@@ -174,11 +184,9 @@ class UiTreeCompactorTest {
                 ),
             ),
         )
-        val text = UiTreeCompactor.serialize(UiTreeCompactor.compact(root))
-        assertEquals(
-            "[1] RecyclerView |  | scrollable\n[2] TextView | Today | -",
-            text,
-        )
+        val nodes = UiTreeCompactor.compact(root)
+        assertEquals(2, nodes.size)
+        assertEquals("[2] text \"Today\"", UiTreeCompactor.serialize(nodes))
     }
 
     @Test
@@ -204,6 +212,6 @@ class UiTreeCompactorTest {
         )
         val nodes = UiTreeCompactor.compact(root, maxNodes = 3)
         assertEquals(3, nodes.size)
-        assertEquals("[1] Button | Item 1 / extra | clickable", UiTreeCompactor.serialize(nodes).lineSequence().first())
+        assertEquals("[1] button \"Item 1 / extra\"", UiTreeCompactor.serialize(nodes).lineSequence().first())
     }
 }

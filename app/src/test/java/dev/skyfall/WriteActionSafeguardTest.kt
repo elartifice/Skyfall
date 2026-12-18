@@ -19,6 +19,8 @@ class WriteActionSafeguardTest {
         node(8, "Submitted"),
         node(9, "paypal"),
         node(10, "Search", editable = true),
+        node(11, "Post"),
+        node(12, "New post"),
     )
 
     @Test
@@ -32,6 +34,8 @@ class WriteActionSafeguardTest {
         listOf(1, 2, 3, 4, 5, 6).forEach { id ->
             assertTrue("node $id", WriteActionSafeguard.requiresConfirm(AgentAction.Tap(id), nodes))
         }
+        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(11), nodes))
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(12), nodes))
         assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(7), nodes))
         assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(8), nodes))
         assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(9), nodes))

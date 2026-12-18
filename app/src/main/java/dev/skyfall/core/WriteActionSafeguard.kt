@@ -8,12 +8,18 @@ object WriteActionSafeguard {
         RegexOption.IGNORE_CASE,
     )
 
+    /** The Post action, not "New post" which only opens a composer. */
+    private val postButton = Regex("""^post(?:\s+this)?$""", RegexOption.IGNORE_CASE)
+
     fun requiresConfirm(action: AgentAction, nodes: List<UiNode>): Boolean = when (action) {
         is AgentAction.Type -> true
         is AgentAction.Tap -> {
             val node = nodes.firstOrNull { it.id == action.nodeId } ?: return false
-            destructive.containsMatchIn("${node.text} ${node.contentDescription}")
+            isPost(node) || destructive.containsMatchIn("${node.text} ${node.contentDescription}")
         }
         else -> false
     }
+
+    private fun isPost(node: UiNode): Boolean =
+        postButton.matches(node.text.trim()) || postButton.matches(node.contentDescription.trim())
 }

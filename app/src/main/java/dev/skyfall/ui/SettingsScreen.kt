@@ -160,6 +160,52 @@ fun SettingsScreen(
                 Text(stringResource(R.string.check_updates))
             }
         }
+        Group(stringResource(R.string.section_developer)) {
+            Text(stringResource(R.string.developer_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(
+                onClick = onExport,
+                enabled = runs.isNotEmpty() || selfTest.isNotEmpty(),
+                shape = RoundedCornerShape(14.dp),
+            ) { Text(stringResource(R.string.copy_json)) }
+            if (runs.isEmpty()) {
+                Text(stringResource(R.string.no_commands), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            runs.forEach { run ->
+                Text(run.utterance, style = MaterialTheme.typography.titleSmall)
+                run.steps.forEach { step ->
+                    Text(
+                        "${step.path}  ${step.parsed.ifBlank { step.action }}",
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        stringResource(R.string.developer_prompt),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        step.prompt.ifBlank { stringResource(R.string.developer_not_sent) },
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        stringResource(R.string.developer_raw),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        step.raw.ifBlank { stringResource(R.string.developer_not_sent) },
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "${stringResource(R.string.developer_result)}  ${step.detail}",
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
         Group(stringResource(R.string.section_advanced)) {
             Text(stringResource(R.string.advanced_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(stringResource(R.string.five_commands), style = MaterialTheme.typography.titleMedium)

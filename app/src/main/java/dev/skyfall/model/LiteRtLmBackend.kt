@@ -14,6 +14,7 @@ import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.Tool
@@ -25,6 +26,7 @@ import com.google.ai.edge.litertlm.tool
 import com.google.gson.JsonPrimitive
 import dev.skyfall.core.AgentModelBackend
 import dev.skyfall.core.ModelResponse
+import dev.skyfall.core.RouterPrompt
 import dev.skyfall.core.RoutingConfig
 import dev.skyfall.core.ToolCallParser
 import dev.skyfall.core.Ttft
@@ -147,10 +149,17 @@ class LiteRtLmBackend(
     }
 
     private fun generate(current: Engine, system: String, user: String): Generated {
+        val formatted = openConversation(current, system, withTools = false, responseFormat = true)
+        if (formatted != null) {
+            val turned = runCatching { completeTurn(formatted, user, required = false, pattern = true) }
+            runCatching { formatted.close() }
+            turned.onSuccess { return it }
+            Log.w(TAG, "response format failed; retrying with tools", turned.exceptionOrNull())
+        }
         armConversation(constrained = true)
         val primary = openConversation(current, system, withTools = true)
         if (primary != null) {
-            val turned = runCatching { completeTurn(primary, user, required = true) }
+            val turned = runCatching { completeTurn(primary, user, required = true, pattern = false) }
             runCatching { primary.close() }
             turned.onSuccess { return it }
             Log.w(TAG, "forced tool call failed; retrying", turned.exceptionOrNull())
@@ -160,13 +169,18 @@ class LiteRtLmBackend(
             ?: openConversation(current, system, withTools = false)
             ?: error("could not open a conversation")
         try {
-            return completeTurn(fallback, user, required = false)
+            return completeTurn(fallback, user, required = false, pattern = false)
         } finally {
             runCatching { fallback.close() }
         }
     }
 
-    private fun completeTurn(conversation: Conversation, user: String, required: Boolean): Generated {
+    private fun completeTurn(
+        conversation: Conversation,
+        user: String,
+        required: Boolean,
+        pattern: Boolean,
+    ): Generated {
         val started = System.nanoTime()
         val turn = TurnAccumulator()
         val done = CountDownLatch(1)
@@ -185,10 +199,14 @@ class LiteRtLmBackend(
                 done.countDown()
             }
         }
-        if (required) {
-            conversation.sendMessageStream(user, callback, toolChoice = ToolChoice.Required)
-        } else {
-            conversation.sendMessageStream(user, callback)
+        when {
+            pattern -> conversation.sendMessageStream(
+                user,
+                callback,
+                responseFormat = ResponseFormat.regex(RouterPrompt.actionRegex),
+            )
+            required -> conversation.sendMessageStream(user, callback, toolChoice = ToolChoice.Required)
+            else -> conversation.sendMessageStream(user, callback)
         }
         if (!done.await(TURN_TIMEOUT_SEC, TimeUnit.SECONDS)) error("model timed out")
         failure.get()?.let { throw it }
@@ -218,7 +236,12 @@ class LiteRtLmBackend(
         ExperimentalFlags.enableConversationConstrainedDecoding = constrained
     }
 
-    private fun openConversation(current: Engine, system: String, withTools: Boolean): Conversation? =
+    private fun openConversation(
+        current: Engine,
+        system: String,
+        withTools: Boolean,
+        responseFormat: Boolean = false,
+    ): Conversation? =
         runCatching {
             current.createConversation(
                 ConversationConfig(
@@ -236,10 +259,11 @@ class LiteRtLmBackend(
                         thinkingTokenBudget = RoutingConfig.THINKING_TOKEN_BUDGET,
                     ),
                     maxOutputToken = RoutingConfig.MAX_OUTPUT_TOKENS,
+                    enableResponseFormat = responseFormat,
                 ),
             )
         }.onFailure { error ->
-            Log.w(TAG, "createConversation tools=$withTools failed", error)
+            Log.w(TAG, "createConversation tools=$withTools format=$responseFormat failed", error)
         }.getOrNull()
 
     private fun openEngine() {

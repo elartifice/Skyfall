@@ -8,8 +8,10 @@ object RoutingConfig {
     const val DEFAULT_USE_GPU = false
     const val THINKING_ENABLED = false
     const val THINKING_TOKEN_BUDGET = 0
-    const val MAX_OUTPUT_TOKENS = 256
+    const val MAX_OUTPUT_TOKENS = 96
     const val MAX_CONTEXT_TOKENS = 2048
+    /** Gemma steps per clause, including a retry when the screen did not change. */
+    const val MAX_MODEL_STEPS = 3
     const val SAMPLER_TOP_K = 8
     const val SAMPLER_TOP_P = 0.9
     const val SAMPLER_TEMPERATURE = 0.2
@@ -25,6 +27,15 @@ object Paths {
     const val VLM = "vlm-fallback"
 }
 
+data class Bounds(
+    val left: Int = 0,
+    val top: Int = 0,
+    val right: Int = 0,
+    val bottom: Int = 0,
+) {
+    val isEmpty: Boolean get() = right <= left || bottom <= top
+}
+
 data class RawNode(
     val sourceKey: Int = 0,
     val className: String,
@@ -35,6 +46,12 @@ data class RawNode(
     val scrollable: Boolean,
     val visible: Boolean = true,
     val packageName: String = "",
+    val selected: Boolean = false,
+    val checked: Boolean = false,
+    val focused: Boolean = false,
+    val checkable: Boolean = false,
+    val bounds: Bounds = Bounds(),
+    val listRow: Boolean = false,
     val children: List<RawNode> = emptyList(),
 )
 
@@ -48,12 +65,18 @@ data class UiNode(
     val scrollable: Boolean,
     val packageName: String = "",
     val sourceKey: Int = 0,
+    val role: String = "text",
+    val selected: Boolean = false,
+    val checked: Boolean = false,
+    val focused: Boolean = false,
+    val bounds: Bounds = Bounds(),
 ) {
     val label: String
         get() = when {
+            editable && text.isNotBlank() -> text
             text.isBlank() -> contentDescription
             contentDescription.isBlank() || contentDescription == text -> text
-            else -> "$text / $contentDescription"
+            else -> text
         }
 }
 
@@ -69,6 +92,19 @@ sealed class AgentAction {
         is OpenApp -> "openApp($name)"
         is OpenSettings -> "openSettings($intentAction)"
         is Answer -> "answer($text)"
+        is Done -> "done"
+    }
+
+    /** One line in the same shape Gemma is asked to emit. */
+    fun traceLine(): String = when (this) {
+        is Tap -> "tap $nodeId"
+        is Scroll -> "scroll $direction"
+        is Type -> if (nodeId == 0) "type $text" else "type $nodeId $text"
+        is Back -> "back"
+        is OpenApp -> "open_app $name"
+        is OpenSettings -> "open_settings $intentAction"
+        is Answer -> "answer $text"
+        is Done -> "done"
     }
 
     data class Tap(val nodeId: Int) : AgentAction() {
@@ -105,6 +141,12 @@ sealed class AgentAction {
         override val tool = "answer"
         override val args = mapOf("text" to text)
     }
+
+    /** The command is already done. The executor does not touch the screen. */
+    data object Done : AgentAction() {
+        override val tool = "done"
+        override val args = emptyMap<String, String>()
+    }
 }
 
 data class ParsedToolCall(
@@ -132,6 +174,22 @@ data class StepLog(
     val executed: Boolean,
     val pass: Boolean,
     val detail: String,
+    val prompt: String = "",
+    val raw: String = "",
+    val parsed: String = "",
+)
+
+data class ScreenHeader(
+    val app: String = "",
+    val screen: String = "",
+    val keyboard: Boolean = false,
+    val packageName: String = "",
+    val hint: String = "",
+)
+
+data class ScreenSnap(
+    val nodes: List<UiNode>,
+    val header: ScreenHeader = ScreenHeader(),
 )
 
 data class ExecResult(val ok: Boolean, val detail: String)
@@ -153,6 +211,7 @@ data class VisionAnswer(
 
 interface DevicePort {
     fun captureTree(): List<UiNode>
+    fun captureScreen(): ScreenSnap = ScreenSnap(captureTree())
     suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult
 }
 

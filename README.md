@@ -1,6 +1,6 @@
 # Skyfall
 
-Skydive, but open source, and for your phone. Experiment #1 asks a narrow question: can a small Kotlin app on a Pixel 8 Pro run five real voice commands by trying a deterministic accessibility fast path first, then on-device Gemma 4 E2B, then an optional vision model?
+Skyfall is a small Kotlin app for a Pixel 8 Pro. It runs voice commands with a deterministic accessibility fast path, then on-device Gemma 4 E2B, then an optional vision model.
 
 The pass/kill bar is in [SPEC.md](SPEC.md).
 
@@ -10,7 +10,7 @@ The pass/kill bar is in [SPEC.md](SPEC.md).
 utterance
   -> split on "and then" / "then" / "and tap|open|scroll|..."
   -> each clause
-       obvious?  fast-path   tap / scroll / type / back / openApp
+       obvious?  fast-path   tap a visible label, type, send, scroll, back, openApp
        pixels?    vlm-fallback   only if you saved an API key
        else       gemma-4-e2b    one tool call, thinking off
 write action (type, or a tap labeled Send / Delete / Pay / Confirm / Submit)
@@ -47,7 +47,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 A debug APK is signed with the machine that built it, so a later build from another machine will not install over it. Release builds share one key. See [Updates](#updates).
 
-The first launch is a short setup: turn on accessibility, allow the microphone, and download the model. Skip lands in the chat. Enable the service from **Settings** with **Turn on Skyfall**, then allow **Skyfall** in Accessibility settings. The status pill appears at the top of the screen.
+The first launch is a short setup: turn on accessibility, allow the microphone, and download the model. Skip lands in the chat. Enable the service from **Settings** with **Turn on Skyfall**, then allow **Skyfall** in Accessibility settings. The status pill rests in the lower middle of the screen. Drag it if you want it somewhere else.
 
 ### Download Gemma 4 E2B
 
@@ -128,9 +128,9 @@ Unit tests cover UI-tree compaction, fast-path routing (including the five comma
 
 ## Accessibility button and continuous voice
 
-Tap the status pill, or the system accessibility button, to start listening from any app. Tap either one again to stop. The button keeps listening after each command until you say stop or para, tap Stop, or stay quiet for about 30 seconds. While you speak, the pill shows the recognizer's partial text under the state chip and grows with it, up to three lines and about 80% of the screen, still clear of the side edges. The final text stays for about two seconds while the command runs, then the pill shrinks back to the chip. The same text appears in the chat composer. Drag the pill to move it. × hides it until the accessibility button is pressed again. The service label is Skyfall. The pill sits below the status bar, clear of the left and right screen edges, and does not take key focus, so the back gesture still goes to the app behind it.
+Tap the status pill, or the system accessibility button, to start listening from any app. Tap either one again to stop. The button keeps listening after each command until you say stop or para, tap Stop, or stay quiet for about 30 seconds. A speech error does not end the session. While you speak, the pill shows the recognizer's partial text under the state chip and grows with it, up to three lines and about 80% of the screen, still clear of the side edges. The final text stays for about two seconds while the command runs, then the pill shrinks back to the chip. The same text appears in the chat composer. Drag the pill to move it. × hides it until the accessibility button is pressed again. The service label is Skyfall. The pill stays off the top of the foreground app and clear of the left and right screen edges, and it does not take key focus, so the back gesture still goes to the app behind it.
 
-On a Pixel: Settings → Accessibility → Skyfall, and turn the shortcut on as **Accessibility button**. After this update, turn Skyfall off and on once so the service label is read. The button is the person-shaped icon at the bottom of the screen. The same shortcut screen can use **Hold volume keys** or the accessibility gesture instead. Allow the microphone when Skyfall asks. Android 14 and 15 only let a background app open the mic after a microphone foreground service is started while Skyfall itself is on screen, so the first listen from another app may bring Skyfall forward for a moment, start that service, and return. That service does not record audio itself. Speech uses the on-device recognizer when it returns words, and otherwise the default recognizer. Errors show on the pill in plain words.
+On a Pixel: Settings → Accessibility → Skyfall, and turn the shortcut on as **Accessibility button**. After this update, turn Skyfall off and on once so the service label is read. The button is the person-shaped icon at the bottom of the screen. The same shortcut screen can use **Hold volume keys** or the accessibility gesture instead. Allow the microphone when Skyfall asks. Android 14 and 15 only let a background app open the mic after a microphone foreground service is started while an activity of ours is visible. Skyfall starts that service from the chat screen, and keeps it running, so later taps on the accessibility button do not bring the chat forward. The service does not record audio itself. Speech uses the on-device recognizer when it returns words, and otherwise the default recognizer. Errors show on the pill in plain words and listening continues.
 
 "Open Bluetooth settings" (and the same shape for Wi-Fi, network, display, sound, battery, and location) opens that Settings screen directly. If a fast-path action fails, that step is handed to Gemma.
 
@@ -138,7 +138,9 @@ On a Pixel: Settings → Accessibility → Skyfall, and turn the shortcut on as 
 
 GitHub Actions (push to `main`, or **Run workflow**) runs the unit tests, signs a release APK, and publishes a GitHub Release. The tag is the versionCode. The workflow checks out full history and sets `SKYFALL_VERSION_CODE` from `git rev-list --count HEAD`, so the number is the commit count of the built commit and is the same on a local build of that commit. A build on a feature branch uses the `origin/main` count plus one, which matches the squash-merge commit on main. `SKYFALL_VERSION_NAME` defaults to `0.1.<versionCode>`.
 
-Signing uses three repository secrets. The alias inside the keystore is `skyfall`. Without the secrets, a local release build is signed with the debug key. Do not commit the keystore or the passwords.
+Signing uses three repository secrets. The alias inside the keystore is `skyfall`, and the certificate is `CN=Skyfall Release`. A release build without those secrets fails. Debug keys are not used. Do not commit the keystore or the passwords.
+
+Settings → Developer records, for each command, the route, the exact prompt sent to Gemma (including the screen list), Gemma's raw output, the parsed action, and the result. **Copy JSON** writes that trace to `benchmark/last-run.json` and the clipboard.
 
 - `SKYFALL_KEYSTORE_BASE64`
 - `SKYFALL_KEYSTORE_PASSWORD`

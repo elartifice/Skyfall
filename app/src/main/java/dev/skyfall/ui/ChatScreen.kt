@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -138,15 +139,22 @@ private fun TopBar(chip: String, ready: Boolean, onSettings: () -> Unit) {
         )
         StatusChip(chip, ready)
         Spacer(Modifier.width(4.dp))
-        Box(
+        Row(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(RoundedCornerShape(24.dp))
                 .clickable(onClick = onSettings)
+                .padding(horizontal = 8.dp)
                 .semantics { contentDescription = settingsCd },
-            contentAlignment = Alignment.Center,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SkyIcon(SkyIconKind.Settings, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            SkyIcon(SkyIconKind.Settings, Modifier.size(22.dp), MaterialTheme.colorScheme.primary)
+            Text(
+                stringResource(R.string.settings),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }

@@ -1,7 +1,8 @@
 package dev.skyfall.core
 
 object UiTreeCompactor {
-    const val DEFAULT_MAX_NODES = 48
+    const val DEFAULT_MAX_NODES = 40
+    private const val LABEL_LIMIT = 60
 
     private val containers = setOf(
         "FrameLayout",
@@ -24,14 +25,16 @@ object UiTreeCompactor {
         "ContentFrameLayout",
     )
 
+    private val lists = setOf("RecyclerView", "ListView", "GridView")
+
     fun compact(root: RawNode?, maxNodes: Int = DEFAULT_MAX_NODES): List<UiNode> {
         if (root == null || maxNodes <= 0) return emptyList()
         val enriched = enrich(root)
         val kept = ArrayList<RawNode>()
-        fun visit(node: RawNode, ancestorLabel: String?) {
+        fun visit(node: RawNode, ancestorLabel: String?, inList: Boolean) {
             if (kept.size >= maxNodes) return
             if (!node.visible) {
-                node.children.forEach { visit(it, ancestorLabel) }
+                node.children.forEach { visit(it, ancestorLabel, inList) }
                 return
             }
             val label = displayLabel(node)
@@ -42,60 +45,99 @@ object UiTreeCompactor {
             val keep = !covered && shouldKeep(node)
             if (keep) kept += node
             val nextAncestor = if (keep && label.isNotBlank()) label else ancestorLabel
-            node.children.forEach { visit(it, nextAncestor) }
+            val childInList = inList || shortClass(node.className) in lists
+            node.children.forEach { visit(it, nextAncestor, childInList) }
         }
-        visit(enriched, null)
-        return kept.mapIndexed { index, node ->
-            UiNode(
-                id = index + 1,
-                className = shortClass(node.className),
-                text = collapse(node.text).take(80),
-                contentDescription = collapse(node.contentDescription).take(80),
-                clickable = node.clickable,
-                editable = node.editable,
-                scrollable = node.scrollable,
-                packageName = node.packageName,
-                sourceKey = node.sourceKey,
-            )
+        visit(enriched, null, false)
+        val ordered = if (kept.any { !it.bounds.isEmpty }) {
+            kept.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+        } else {
+            kept
         }
+        return ordered.mapIndexed { index, node -> toUi(index + 1, node) }
     }
 
-    fun serialize(nodes: List<UiNode>): String = nodes.joinToString("\n") { node ->
-        val flags = buildList {
-            if (node.clickable) add("clickable")
-            if (node.editable) add("editable")
-            if (node.scrollable) add("scrollable")
-        }.joinToString("+").ifBlank { "-" }
-        "[${node.id}] ${node.className} | ${sanitize(node.label)} | $flags"
+    /**
+     * Numbered rows for the model. Class names, packages, and coordinates stay off
+     * the line. A blank scroll container is omitted; the executor can still scroll it.
+     */
+    fun observe(nodes: List<UiNode>): String = nodes.mapNotNull { line(it) }.joinToString("\n")
+
+    fun line(node: UiNode): String? {
+        val label = sanitize(node.label)
+        if (label.isBlank() && !node.clickable && !node.editable) return null
+        val state = buildList {
+            if (node.selected) add("selected")
+            if (node.checked) add("checked")
+            if (node.focused) add("focused")
+        }
+        val suffix = if (state.isEmpty()) "" else " {${state.joinToString(", ")}}"
+        return "[${node.id}] ${node.role} \"$label\"$suffix"
     }
+
+    fun serialize(nodes: List<UiNode>): String = observe(nodes)
 
     fun shouldKeep(node: RawNode): Boolean {
         if (!node.visible) return false
         if (node.clickable || node.editable || node.scrollable) return true
+        if (node.selected || node.checked || node.focused) return true
         val hasLabel = node.text.isNotBlank() || node.contentDescription.isNotBlank()
         return hasLabel && shortClass(node.className) !in containers
     }
 
-    private fun enrich(node: RawNode): RawNode {
-        val children = node.children.map { enrich(it) }
-        if (!(node.clickable || node.editable) || node.text.isNotBlank()) {
-            return node.copy(children = children)
+    fun roleOf(node: RawNode, inList: Boolean): String = when {
+        node.editable -> "field"
+        node.checkable || classHas(node, "Switch", "CheckBox", "RadioButton", "CompoundButton") -> "switch"
+        classHas(node, "Tab", "NavigationBar") ||
+            node.contentDescription.endsWith("tab", ignoreCase = true) -> "tab"
+        inList && node.clickable -> "item"
+        node.clickable -> "button"
+        node.scrollable -> "list"
+        else -> "text"
+    }
+
+    private fun toUi(id: Int, node: RawNode): UiNode = UiNode(
+        id = id,
+        className = shortClass(node.className),
+        text = collapse(node.text).take(LABEL_LIMIT),
+        contentDescription = collapse(node.contentDescription).take(LABEL_LIMIT),
+        clickable = node.clickable,
+        editable = node.editable,
+        scrollable = node.scrollable,
+        packageName = node.packageName,
+        sourceKey = node.sourceKey,
+        role = roleOf(node, inList = node.listRow),
+        selected = node.selected,
+        checked = node.checked,
+        focused = node.focused,
+        bounds = node.bounds,
+    )
+
+    private fun enrich(node: RawNode, inList: Boolean = false): RawNode {
+        val childInList = inList || shortClass(node.className) in lists
+        val children = node.children.map { enrich(it, childInList) }
+        val merged = if ((node.clickable || node.editable) && node.text.isBlank()) {
+            collectText(children)
+                .map { collapse(it) }
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+                .joinToString(" · ")
+                .take(LABEL_LIMIT)
+        } else {
+            ""
         }
-        // A tab is often a clickable parent whose visible word ("ALARM") sits on a
-        // non-clickable child. Put that word on the parent so the tap hits it.
-        val inherited = collectText(children)
-            .map { collapse(it) }
-            .filter { it.isNotBlank() }
-            .distinctBy { it.lowercase() }
-            .joinToString(" ")
-            .take(80)
-        if (inherited.isBlank()) return node.copy(children = children)
-        return node.copy(children = children, text = inherited)
+        val row = inList && node.clickable && !node.editable && !classHas(node, "Tab", "NavigationBar")
+        return node.copy(
+            children = children,
+            text = merged.ifBlank { node.text },
+            listRow = row,
+        )
     }
 
     private fun collectText(nodes: List<RawNode>): List<String> {
         val out = ArrayList<String>()
         fun walk(node: RawNode) {
+            if (node.clickable || node.editable) return
             when {
                 node.text.isNotBlank() -> out += node.text.trim()
                 node.contentDescription.isNotBlank() -> out += node.contentDescription.trim()
@@ -111,10 +153,15 @@ object UiTreeCompactor {
         else -> node.contentDescription
     }
 
+    private fun classHas(node: RawNode, vararg parts: String): Boolean {
+        val name = node.className
+        return parts.any { name.contains(it, ignoreCase = true) }
+    }
+
     private fun shortClass(className: String): String =
         className.substringAfterLast('.').substringAfterLast('$').ifBlank { "View" }
 
     private fun collapse(value: String): String = value.replace(Regex("\\s+"), " ").trim()
 
-    private fun sanitize(label: String): String = collapse(label).replace("|", "/").take(80)
+    private fun sanitize(label: String): String = collapse(label).replace("|", "/").replace("\"", "'").take(LABEL_LIMIT)
 }

@@ -15,7 +15,7 @@ private data class ReleaseSigning(
 
 private fun envText(name: String): String = System.getenv(name)?.trim().orEmpty()
 
-// CI passes the keystore as base64. Absent locally, release builds use the debug key.
+// CI passes the keystore as base64. Release builds never fall back to the debug key.
 private val releaseSigning: ReleaseSigning? = run {
     val encoded = envText("SKYFALL_KEYSTORE_BASE64")
     val storePassword = envText("SKYFALL_KEYSTORE_PASSWORD")
@@ -78,6 +78,7 @@ android {
         targetSdk = 35
         versionCode = skyfallVersionCode()
         versionName = envText("SKYFALL_VERSION_NAME").ifEmpty { "0.1.${skyfallVersionCode()}" }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -98,10 +99,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (releaseSigning != null) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (releaseSigning != null) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }
@@ -156,4 +155,17 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     implementation("androidx.compose.ui:ui-tooling-preview")
+
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+}
+
+tasks.matching { it.name == "assembleRelease" || it.name == "packageRelease" }.configureEach {
+    doFirst {
+        if (releaseSigning == null) {
+            error("Release builds are signed with the skyfall release key (CN=Skyfall Release). Debug keys are not used.")
+        }
+    }
 }

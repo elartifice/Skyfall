@@ -23,6 +23,8 @@ import dev.skyfall.core.ExecResult
 import dev.skyfall.core.JsonSelfTest
 import dev.skyfall.core.LogExport
 import dev.skyfall.core.RouterPrompt
+import dev.skyfall.core.RoutingConfig
+import dev.skyfall.core.ScreenSnap
 import dev.skyfall.core.StandardEval
 import dev.skyfall.core.StepLog
 import dev.skyfall.core.TranscriptHold
@@ -38,6 +40,7 @@ import dev.skyfall.R
 import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
 import dev.skyfall.ui.MainActivity
+import dev.skyfall.ui.MicTrampolineActivity
 import dev.skyfall.voice.ListeningService
 import dev.skyfall.voice.SkyfallVoice
 import java.io.File
@@ -121,6 +124,7 @@ class SkyfallRuntime(context: Context) {
     private var pendingReturn = false
     private var voiceCommand = false
     private var armActivity: Activity? = null
+    private var trampoline: Activity? = null
     private var pillDismissed = false
 
     private val voice = SkyfallVoice(
@@ -138,7 +142,8 @@ class SkyfallRuntime(context: Context) {
             runUtterance(text, fromVoice = true)
         },
         onIdle = {
-            releaseMic()
+            // Keep the microphone service. Stopping it makes the next accessibility
+            // button tap bring an activity forward, which flashes the whole screen.
             showIdle()
         },
         onMicDenied = { noteMic() },
@@ -155,6 +160,7 @@ class SkyfallRuntime(context: Context) {
         vision = DeviceVision(),
         signals = Signals(),
         settle = true,
+        maxModelSteps = RoutingConfig.MAX_MODEL_STEPS,
     )
 
     fun start() {
@@ -175,6 +181,7 @@ class SkyfallRuntime(context: Context) {
         if (service === connected) service = null
         pillDismissed = false
         _overlay.value = OverlayUi(visible = false)
+        forceReleaseMic()
     }
 
     fun accessibilityEnabled(): Boolean {
@@ -261,16 +268,9 @@ class SkyfallRuntime(context: Context) {
             if (!resumed) launchSelf()
             return
         }
-        if (!micHeld && !resumed) {
+        if (!micHeld) {
             pendingCommand = true
-            pendingReturn = true
-            launchSelf()
-            return
-        }
-        if (!micHeld && !holdMic()) {
-            pendingCommand = true
-            pendingReturn = !resumed
-            launchSelf()
+            launchTrampoline()
             return
         }
         voice.startCommand()
@@ -278,6 +278,7 @@ class SkyfallRuntime(context: Context) {
 
     fun onActivityResume(activity: Activity) {
         resumed = true
+        if (micGranted()) holdMic()
         if (!pendingCommand || !micGranted()) return
         armActivity = activity
         if (micHeld) {
@@ -287,10 +288,27 @@ class SkyfallRuntime(context: Context) {
         holdMic()
     }
 
+    fun onTrampolineResume(activity: Activity) {
+        trampoline = activity
+        resumed = true
+        if (!micGranted()) {
+            finishTrampoline()
+            launchSelf()
+            return
+        }
+        if (micHeld) {
+            if (pendingCommand) finishArm()
+            finishTrampoline()
+            return
+        }
+        if (!holdMic()) finishTrampoline()
+    }
+
     /** ListeningService calls this after startForeground, while the activity is still visible. */
     fun onMicServiceReady() {
         micHeld = true
         micRequested = true
+        finishTrampoline()
         if (pendingCommand) finishArm()
     }
 
@@ -506,15 +524,41 @@ class SkyfallRuntime(context: Context) {
         if (!pendingCommand) return
         pendingCommand = false
         voice.startCommand()
-        if (pendingReturn) {
+        if (pendingReturn && trampoline == null) {
             pendingReturn = false
             armActivity?.moveTaskToBack(true)
         }
+        pendingReturn = false
+    }
+
+    private fun finishTrampoline() {
+        val activity = trampoline ?: return
+        trampoline = null
+        activity.finish()
+        activity.overridePendingTransition(0, 0)
+    }
+
+    private fun launchTrampoline() {
+        val options = android.app.ActivityOptions.makeCustomAnimation(app, 0, 0)
+        app.startActivity(
+            Intent(app, MicTrampolineActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
+            ),
+            options.toBundle(),
+        )
     }
 
     private fun releaseMic() {
         if (voice.active || voiceCommand) return
         if (!micHeld && !micRequested) return
+        micHeld = false
+        micRequested = false
+        runCatching { ListeningService.stop(app) }
+    }
+
+    private fun forceReleaseMic() {
         micHeld = false
         micRequested = false
         runCatching { ListeningService.stop(app) }
@@ -548,6 +592,8 @@ class SkyfallRuntime(context: Context) {
 
     private inner class DeviceBridge : DevicePort {
         override fun captureTree(): List<UiNode> = service?.captureTree().orEmpty()
+
+        override fun captureScreen(): ScreenSnap = service?.captureScreen() ?: ScreenSnap(emptyList())
 
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult {
             val current = service ?: return ExecResult(false, "Turn on the Skyfall accessibility service")

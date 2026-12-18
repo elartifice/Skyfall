@@ -35,6 +35,20 @@
             android:required="false" />
 
         <activity
+            android:name=".ui.MicTrampolineActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
+            android:name=".ui.TypeTargetActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Skyfall" />
+
+        <activity
             android:name=".ui.MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">

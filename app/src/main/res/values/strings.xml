@@ -73,6 +73,13 @@
     <string name="section_model">On-device model</string>
     <string name="section_vision">Vision</string>
     <string name="section_updates">Updates</string>
+    <string name="section_developer">Developer</string>
+    <string name="developer_body">Each command records the route, the prompt sent to Gemma, the raw output, the parsed action, and the result.</string>
+    <string name="developer_prompt">Prompt</string>
+    <string name="developer_raw">Raw output</string>
+    <string name="developer_parsed">Parsed</string>
+    <string name="developer_result">Result</string>
+    <string name="developer_not_sent">(not sent)</string>
     <string name="section_advanced">Advanced</string>
     <string name="advanced_note">Developer tools for the five-command check.</string>
     <string name="accessibility_title">Accessibility</string>

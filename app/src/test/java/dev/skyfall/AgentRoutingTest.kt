@@ -218,6 +218,12 @@ class AgentRoutingTest {
         assertFalse(VoiceLoop.isSilence(9))
         assertFalse(VoiceLoop.silenceExceeded(1_000L, 30_000L))
         assertTrue(VoiceLoop.silenceExceeded(1_000L, 31_000L))
+        val ignored = VoiceLoop.onRecognizerError(7, accepting = false, silenceSince = 0L, nowMs = 5_000L)
+        assertEquals(dev.skyfall.core.ListenNext.IGNORE, ignored.next)
+        val retry = VoiceLoop.onRecognizerError(5, accepting = true, silenceSince = 0L, nowMs = 5_000L)
+        assertEquals(dev.skyfall.core.ListenNext.RETRY, retry.next)
+        val quiet = VoiceLoop.onRecognizerError(7, accepting = true, silenceSince = 1_000L, nowMs = 31_000L)
+        assertEquals(dev.skyfall.core.ListenNext.STOP, quiet.next)
     }
 
     @Test
@@ -269,6 +275,7 @@ class AgentRoutingTest {
             is AgentAction.Back -> ExecResult(true, "back")
             is AgentAction.Type -> ExecResult(true, action.text)
             is AgentAction.Answer -> ExecResult(true, action.text)
+            is AgentAction.Done -> ExecResult(true, "done")
         }
     }
 

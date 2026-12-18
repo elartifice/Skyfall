@@ -81,12 +81,17 @@ Tool schemas stay at one or two arguments: `tap(nodeId)`,
 (Hexagon, Tensor G5, a fake in tests) implements `complete()` and leaves
 the fast path, safeguard, and benchmark alone.
 
-The UI tree sent to the model is a numbered compaction of visible
-interactive nodes plus standalone text labels:
+The UI tree sent to the model is a numbered list of actionable rows in
+reading order, with a one-line header for the app and the keyboard:
 
 ```
-[id] class | text/contentDesc | clickable/editable/scrollable
+App: Clock — Alarm. Keyboard: hidden.
+[id] role "label" {state}
 ```
+
+Class names, packages, and coordinates are not in that list. A list row is
+one item. Gemma replies with one line (`tap 2`, `type 5 hello`, `open_app Clock`,
+`back`, `scroll down`, `done`, `answer ...`). Tool-call JSON is still accepted.
 
 Context is capped (`maxNumTokens = 2048`, `maxOutputToken = 256`) so the
 2.5 GB weights stay usable on 12 GB. Vision and audio towers are not

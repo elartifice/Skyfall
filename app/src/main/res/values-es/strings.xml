@@ -73,6 +73,13 @@
     <string name="section_model">Modelo en el dispositivo</string>
     <string name="section_vision">Visión</string>
     <string name="section_updates">Actualizaciones</string>
+    <string name="section_developer">Desarrollo</string>
+    <string name="developer_body">Cada orden guarda la ruta, el prompt enviado a Gemma, la salida en bruto, la acción interpretada y el resultado.</string>
+    <string name="developer_prompt">Prompt</string>
+    <string name="developer_raw">Salida en bruto</string>
+    <string name="developer_parsed">Interpretado</string>
+    <string name="developer_result">Resultado</string>
+    <string name="developer_not_sent">(no enviado)</string>
     <string name="section_advanced">Avanzado</string>
     <string name="advanced_note">Herramientas de desarrollo para la prueba de cinco órdenes.</string>
     <string name="accessibility_title">Accesibilidad</string>

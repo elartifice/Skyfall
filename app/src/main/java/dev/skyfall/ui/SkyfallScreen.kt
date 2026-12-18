@@ -6,7 +6,10 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -114,7 +117,12 @@ fun SkyfallScreen() {
     }
 
     val background = MaterialTheme.colorScheme.background
-    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(background)) {
+    androidx.compose.foundation.layout.Box(
+        Modifier
+            .fillMaxSize()
+            .background(background)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
         when (place) {
             PLACE_ONBOARDING -> OnboardingScreen(
                 step = onboardStep,
