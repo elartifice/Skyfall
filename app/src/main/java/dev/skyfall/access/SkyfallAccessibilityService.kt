@@ -1,5 +1,6 @@
 package dev.skyfall.access
 
+import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
@@ -13,11 +14,12 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.skyfall.SkyfallApp
 import dev.skyfall.core.AgentAction
-import dev.skyfall.runtime.SkyfallRuntime
 import dev.skyfall.core.ExecResult
+import dev.skyfall.core.NodeLabels
 import dev.skyfall.core.RawNode
 import dev.skyfall.core.UiNode
 import dev.skyfall.core.UiTreeCompactor
+import dev.skyfall.runtime.SkyfallRuntime
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -28,12 +30,14 @@ class SkyfallAccessibilityService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var awaitedPackage: String? = null
     private var awaitedUntilMs = 0L
+    private var buttonCallback: AccessibilityButtonController.AccessibilityButtonCallback? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         connected = true
         val runtime = SkyfallApp.from(this).runtime
         runtime.attachService(this)
+        registerAccessibilityButton()
         // The accessibility window token is published after this callback returns.
         // Adding the pill inline throws BadTokenException and the system kills the service.
         main.post { showPill(runtime, retry = true) }
@@ -41,11 +45,25 @@ class SkyfallAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         connected = false
+        buttonCallback?.let { callback ->
+            runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(callback) }
+        }
+        buttonCallback = null
         main.removeCallbacksAndMessages(null)
         OverlayPill.detach()
         SkyfallApp.from(this).runtime.detachService(this)
         releaseLive()
         super.onDestroy()
+    }
+
+    private fun registerAccessibilityButton() {
+        val callback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
+            override fun onClicked(controller: AccessibilityButtonController) {
+                SkyfallApp.from(this@SkyfallAccessibilityService).runtime.startCommandVoice()
+            }
+        }
+        buttonCallback = callback
+        accessibilityButtonController.registerAccessibilityButtonCallback(callback, main)
     }
 
     private fun showPill(runtime: SkyfallRuntime, retry: Boolean) {
@@ -88,6 +106,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
             ExecResult(ok, if (ok) "back" else "back failed")
         }
         is AgentAction.OpenApp -> openApp(action.name)
+        is AgentAction.OpenSettings -> openSettings(action.intentAction)
         is AgentAction.Answer -> ExecResult(action.text.isNotBlank(), action.text)
     }
 
@@ -194,6 +213,16 @@ class SkyfallAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun openSettings(intentAction: String): ExecResult {
+        val launch = Intent(intentAction).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            startActivity(launch)
+            ExecResult(true, intentAction)
+        } catch (error: Throwable) {
+            ExecResult(false, error.message ?: "settings intent failed")
+        }
+    }
+
     private fun noteOpened(pkg: String) {
         awaitedPackage = pkg
         awaitedUntilMs = android.os.SystemClock.uptimeMillis() + 8_000L
@@ -255,11 +284,17 @@ class SkyfallAccessibilityService : AccessibilityService() {
                 children += walk(child, bag, depth + 1)
             }
         }
+        val (text, description) = NodeLabels.textAndDescription(
+            text = info.text?.toString().orEmpty(),
+            contentDescription = info.contentDescription?.toString().orEmpty(),
+            tooltip = info.tooltipText?.toString().orEmpty(),
+            hint = info.hintText?.toString().orEmpty(),
+        )
         return RawNode(
             sourceKey = key,
             className = info.className?.toString().orEmpty(),
-            text = info.text?.toString().orEmpty(),
-            contentDescription = info.contentDescription?.toString().orEmpty(),
+            text = text,
+            contentDescription = description,
             clickable = info.isClickable,
             editable = info.isEditable,
             scrollable = info.isScrollable,

@@ -59,6 +59,9 @@ object OverlayPill {
             }
             addView(LinearLayout(service).apply {
                 orientation = LinearLayout.VERTICAL
+                isClickable = true
+                contentDescription = "Start listening"
+                setOnClickListener { runtime.startCommandVoice() }
                 addView(title)
                 addView(body)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))

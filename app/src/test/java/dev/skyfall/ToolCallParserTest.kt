@@ -60,6 +60,24 @@ class ToolCallParserTest {
     }
 
     @Test
+    fun parsesGemmaMarkupSnakeCaseAndQuoteTokens() {
+        val markup = """<|tool_call>call:tap{nodeId:<|"|>3<|"|>}<tool_call|>"""
+        assertEquals(AgentAction.Tap(3), ToolCallParser.toAction(ToolCallParser.parse(markup).calls.single()))
+
+        val snake = ToolCallParser.parse("""{"name":"open_app","arguments":{"name":"Clock"}}""")
+        assertEquals(AgentAction.OpenApp("Clock"), ToolCallParser.toAction(snake.calls.single()))
+        val node = ToolCallParser.parse("""{"name":"tap","arguments":{"node_id":2}}""")
+        assertEquals(AgentAction.Tap(2), ToolCallParser.toAction(node.calls.single()))
+
+        val scroll = ToolCallParser.parse("call:scroll{direction:down}")
+        assertEquals("down", scroll.calls.single().arguments["direction"])
+        val back = ToolCallParser.parse("call:back{}")
+        assertEquals(AgentAction.Back, ToolCallParser.toAction(back.calls.single()))
+        val answer = ToolCallParser.parse("""call:answer{text:"A clock with an Alarm tab"}""")
+        assertEquals("A clock with an Alarm tab", answer.calls.single().arguments["text"])
+    }
+
+    @Test
     fun rejectsBrokenJsonExtraArgsAndBadValues() {
         val broken = ToolCallParser.parse("""{"name":"tap","arguments":{"nodeId":3.}}""")
         assertFalse(broken.syntaxOk)

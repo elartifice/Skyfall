@@ -3,27 +3,37 @@ package dev.skyfall.model
 import android.content.Context
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.Tool
+import com.google.ai.edge.litertlm.ToolCall
+import com.google.ai.edge.litertlm.ToolChoice
 import com.google.ai.edge.litertlm.ToolParam
 import com.google.ai.edge.litertlm.ToolSet
 import com.google.ai.edge.litertlm.tool
+import com.google.gson.JsonPrimitive
 import dev.skyfall.core.AgentModelBackend
 import dev.skyfall.core.ModelResponse
 import dev.skyfall.core.RoutingConfig
 import dev.skyfall.core.ToolCallParser
+import dev.skyfall.core.Ttft
+import dev.skyfall.core.TurnText
 import dev.skyfall.prefs.SkyfallPrefs
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -110,21 +120,23 @@ class LiteRtLmBackend(
         try {
             openEngine()
             val current = engine ?: return@withContext failed(started, _status.value.detail)
-            val message = generate(current, system, user)
-            val text = message.plainText()
-            val sdkCalls = message.toolCalls.mapNotNull { call ->
-                ToolCallParser.validate(call.name, call.arguments)
+            val turn = generate(current, system, user)
+            val sdkCalls = turn.calls.mapNotNull { call ->
+                ToolCallParser.validate(call.name, plainArgs(call.arguments))
             }
             val parsed = if (sdkCalls.isNotEmpty()) {
                 dev.skyfall.core.ParseOutcome(sdkCalls, syntaxOk = true)
             } else {
-                ToolCallParser.parse(text)
+                ToolCallParser.parse(turn.text)
+            }
+            if (parsed.calls.isEmpty()) {
+                Log.w(TAG, "no tool call. raw=${turn.text.take(RawPreview)}")
             }
             ModelResponse(
-                text = text,
+                text = turn.text,
                 calls = parsed.calls,
                 jsonValid = parsed.jsonValid,
-                ttftMs = (lastTtftSeconds * 1000).toLong().coerceAtLeast(0),
+                ttftMs = turn.ttftMs,
                 totalMs = elapsedMs(started),
                 error = null,
             )
@@ -134,24 +146,77 @@ class LiteRtLmBackend(
         }
     }
 
-    private var lastTtftSeconds: Double = 0.0
-
-    private fun generate(current: Engine, system: String, user: String): Message {
-        val conversation = openConversation(current, system, withTools = true)
+    private fun generate(current: Engine, system: String, user: String): Generated {
+        armConversation(constrained = true)
+        val primary = openConversation(current, system, withTools = true)
+        if (primary != null) {
+            val turned = runCatching { completeTurn(primary, user, required = true) }
+            runCatching { primary.close() }
+            turned.onSuccess { return it }
+            Log.w(TAG, "forced tool call failed; retrying", turned.exceptionOrNull())
+        }
+        armConversation(constrained = false)
+        val fallback = openConversation(current, system, withTools = true)
             ?: openConversation(current, system, withTools = false)
             ?: error("could not open a conversation")
         try {
-            val message = conversation.sendMessage(user)
-            lastTtftSeconds = readTtftSeconds(conversation)
-            return message
+            return completeTurn(fallback, user, required = false)
         } finally {
-            runCatching { conversation.close() }
+            runCatching { fallback.close() }
         }
     }
 
+    private fun completeTurn(conversation: Conversation, user: String, required: Boolean): Generated {
+        val started = System.nanoTime()
+        val turn = TurnAccumulator()
+        val done = CountDownLatch(1)
+        val failure = AtomicReference<Throwable>(null)
+        val callback = object : MessageCallback {
+            override fun onMessage(message: Message) {
+                turn.add(message, elapsedMs(started))
+            }
+
+            override fun onDone() {
+                done.countDown()
+            }
+
+            override fun onError(throwable: Throwable) {
+                failure.set(throwable)
+                done.countDown()
+            }
+        }
+        if (required) {
+            conversation.sendMessageStream(user, callback, toolChoice = ToolChoice.Required)
+        } else {
+            conversation.sendMessageStream(user, callback)
+        }
+        if (!done.await(TURN_TIMEOUT_SEC, TimeUnit.SECONDS)) error("model timed out")
+        failure.get()?.let { throw it }
+        val benchmarkSeconds = readBenchmarkSeconds(conversation)
+        return Generated(turn.text(), turn.calls(), Ttft.resolveMs(benchmarkSeconds, turn.firstTokenMs))
+    }
+
     @OptIn(ExperimentalApi::class)
-    private fun readTtftSeconds(conversation: Conversation): Double =
-        runCatching { conversation.getBenchmarkInfo().timeToFirstTokenInSecond }.getOrDefault(0.0)
+    private fun readBenchmarkSeconds(conversation: Conversation): Double? {
+        val info = runCatching { conversation.getBenchmarkInfo() }
+            .onFailure { error -> Log.w(TAG, "benchmark TTFT unavailable", error) }
+            .getOrNull() ?: return null
+        if (info.timeToFirstTokenInSecond <= 0.0) {
+            Log.w(
+                TAG,
+                "benchmark TTFT was 0; prefill=${info.lastPrefillTokenCount} decode=${info.lastDecodeTokenCount}",
+            )
+        }
+        return info.timeToFirstTokenInSecond
+    }
+
+    @OptIn(ExperimentalApi::class)
+    private fun armConversation(constrained: Boolean) {
+        // The published schema is camelCase (openApp, nodeId). The SDK default rewrites
+        // those to snake_case, and validate() then drops the call as "no tool call".
+        ExperimentalFlags.convertCamelToSnakeCaseInToolDescription = false
+        ExperimentalFlags.enableConversationConstrainedDecoding = constrained
+    }
 
     private fun openConversation(current: Engine, system: String, withTools: Boolean): Conversation? =
         runCatching {
@@ -215,7 +280,10 @@ class LiteRtLmBackend(
         _status.value = ModelStatus(ModelStatus.Phase.READY, label(wantGpu), "Ready", model.absolutePath)
     }
 
+    @OptIn(ExperimentalApi::class)
     private fun start(path: String, backend: Backend, maxTokens: Int?): Engine {
+        // getBenchmarkInfo() throws, and we used to record that as TTFT 0ms.
+        ExperimentalFlags.enableBenchmark = true
         val config = EngineConfig(
             modelPath = path,
             backend = backend,
@@ -257,10 +325,65 @@ class LiteRtLmBackend(
 
     private fun elapsedMs(started: Long) = (System.nanoTime() - started) / 1_000_000L
 
-    private fun Message.plainText(): String =
-        contents.contents.mapNotNull { content -> (content as? Content.Text)?.text }.joinToString("")
+    private fun plainArgs(arguments: Map<String, Any?>): Map<String, Any?> =
+        arguments.mapValues { (_, value) ->
+            when (value) {
+                is JsonPrimitive -> when {
+                    value.isBoolean -> value.asBoolean
+                    value.isNumber -> value.asNumber
+                    value.isString -> value.asString
+                    else -> value.toString()
+                }
+                else -> value
+            }
+        }
+
+    private class TurnAccumulator {
+        private val text = StringBuilder()
+        private val calls = ArrayList<ToolCall>()
+        private val seen = HashSet<String>()
+        private val channels = LinkedHashMap<String, String>()
+        var firstTokenMs: Long = 0L
+            private set
+
+        @Synchronized
+        fun add(message: Message, elapsedMs: Long) {
+            val chunk = message.contents.contents.mapNotNull { (it as? Content.Text)?.text }.joinToString("")
+            val next = TurnText.absorb(text.toString(), chunk)
+            if (next != text.toString()) {
+                text.clear()
+                text.append(next)
+            }
+            message.channels.forEach { (name, value) ->
+                if (name.equals("thought", ignoreCase = true)) return@forEach
+                channels[name] = TurnText.absorb(channels[name].orEmpty(), value)
+            }
+            for (call in message.toolCalls) {
+                val key = call.name + "\u0000" + call.arguments.entries.joinToString(",") { "${it.key}=${it.value}" }
+                if (seen.add(key)) calls += call
+            }
+            val hasContent = chunk.isNotBlank() || message.toolCalls.isNotEmpty() ||
+                message.channels.any { !it.key.equals("thought", ignoreCase = true) && it.value.isNotBlank() }
+            if (hasContent && firstTokenMs == 0L) firstTokenMs = elapsedMs.coerceAtLeast(1L)
+        }
+
+        fun text(): String = buildString {
+            append(text)
+            channels.values.forEach { value ->
+                if (value.isBlank()) return@forEach
+                if (isNotEmpty()) append('\n')
+                append(value)
+            }
+        }
+
+        fun calls(): List<ToolCall> = calls.toList()
+    }
+
+    private data class Generated(val text: String, val calls: List<ToolCall>, val ttftMs: Long)
 
     companion object {
         private const val TAG = "Skyfall"
+        private const val TURN_TIMEOUT_SEC = 90L
+        private const val RawPreview = 240
     }
 }
