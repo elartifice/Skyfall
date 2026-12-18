@@ -11,19 +11,22 @@ data class CommandRun(
 )
 
 object LogExport {
-    private val gson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
+    private val gson = GsonBuilder().serializeNulls().setPrettyPrinting().disableHtmlEscaping().create()
 
     fun toJson(
         runs: List<CommandRun>,
         selfTest: List<SelfTestResult>,
         backend: String,
+        selections: List<SelectionRun> = emptyList(),
     ): String {
         val payload = linkedMapOf(
             "experiment" to "skyfall-1",
             "deviceTarget" to "Pixel 8 Pro",
             "backend" to backend,
             "fastPathBudgetMs" to StandardEval.FAST_PATH_BUDGET_MS,
-            "commands" to runs.map { run ->
+            "selectionBudgetMs" to SelectorBenchmark.BUDGET_MS,
+            "modelSelections" to selections,
+            "commands" to runs.filter { it.id != "adhoc" }.map { run ->
                 linkedMapOf(
                     "id" to run.id,
                     "utterance" to run.utterance,
@@ -38,6 +41,7 @@ object LogExport {
                             "args" to step.args,
                             "ttftMs" to step.ttftMs,
                             "totalMs" to step.totalMs,
+                            "confirmationMs" to step.confirmationMs,
                             "executed" to step.executed,
                             "pass" to step.pass,
                             "detail" to step.detail,

@@ -1,7 +1,6 @@
 package dev.skyfall.model
 
 import android.content.Context
-import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -14,22 +13,23 @@ import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
+import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
-import com.google.ai.edge.litertlm.Tool
-import com.google.ai.edge.litertlm.ToolCall
-import com.google.ai.edge.litertlm.ToolChoice
-import com.google.ai.edge.litertlm.ToolParam
-import com.google.ai.edge.litertlm.ToolSet
-import com.google.ai.edge.litertlm.tool
-import com.google.gson.JsonPrimitive
-import dev.skyfall.core.AgentModelBackend
+import dev.skyfall.core.ActionSelector
+import dev.skyfall.core.Decision
 import dev.skyfall.core.ModelResponse
+import dev.skyfall.core.Observation
+import dev.skyfall.core.Paths
 import dev.skyfall.core.RoutingConfig
+import dev.skyfall.core.SelectionPrompt
+import dev.skyfall.core.SelectionRun
+import dev.skyfall.core.SelectorBenchmark
 import dev.skyfall.core.ToolCallParser
 import dev.skyfall.core.Ttft
 import dev.skyfall.core.TurnText
 import dev.skyfall.prefs.SkyfallPrefs
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -51,44 +51,14 @@ data class ModelStatus(
     val ready: Boolean get() = phase == Phase.READY
 }
 
-/**
- * Tools are declared so Gemma sees a tiny schema. Side effects stay in
- * [dev.skyfall.agent.SkyfallAgent] after the write-action safeguard.
- * automaticToolCalling is false, so these methods are not invoked.
- */
-class SkyfallToolSet : ToolSet {
-    @Tool(description = "Tap a numbered UI node.")
-    fun tap(@ToolParam(description = "Node id from the UI tree.") nodeId: Int): String = "queued"
-
-    @Tool(description = "Scroll the screen.")
-    fun scroll(@ToolParam(description = "up or down.") direction: String): String = "queued"
-
-    @Tool(description = "Type into a numbered field.")
-    fun type(
-        @ToolParam(description = "Editable node id.") nodeId: Int,
-        @ToolParam(description = "Text to insert.") text: String,
-    ): String = "queued"
-
-    @Tool(description = "Press the system back button.")
-    fun back(): String = "queued"
-
-    @Tool(description = "Open an app by its launcher name or package.")
-    fun openApp(@ToolParam(description = "App name or package.") name: String): String = "queued"
-
-    @Tool(description = "Answer the user. Do not touch the screen.")
-    fun answer(@ToolParam(description = "Short answer.") text: String): String = "queued"
-}
-
-/**
- * LiteRT-LM 0.21.0 backend. Public shapes were checked against the AAR:
- * SamplerConfig takes primitive topK/topP/temperature/seed, thinking is
- * ThinkingConfig, and GPU is Backend.GPU(). CPU is the default because
- * Mali-G715 has corrupted JSON digits on Tensor G3.
- */
+/** One serial engine. A selector proposes a candidate, never an executable tool call. */
 class LiteRtLmBackend(
     context: Context,
     private val prefs: SkyfallPrefs,
-) : AgentModelBackend {
+) : ActionSelector {
+    private companion object { const val GPU_NOTE = "Run JSON self-test before routing" }
+
+    override val id = Paths.GEMMA
     private val app = context.applicationContext
     private val dispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "skyfall-litert").apply { isDaemon = true }
@@ -100,7 +70,16 @@ class LiteRtLmBackend(
     private var engine: Engine? = null
     private var openGpu: Boolean? = null
 
-    override val ready: Boolean get() = _status.value.ready
+    @Volatile private var gpuVerified = false
+    override val ready: Boolean get() = status.value.ready &&
+        status.value.backendLabel == label(prefs.useGpu) && (!prefs.useGpu || gpuVerified)
+
+    fun verifyGpu(passed: Boolean) {
+        gpuVerified = passed && status.value.ready && status.value.backendLabel == "GPU"
+        if (status.value.ready && status.value.backendLabel == "GPU") {
+            _status.value = status.value.copy(detail = if (gpuVerified) "Ready" else GPU_NOTE)
+        }
+    }
 
     suspend fun warm() = withContext(dispatcher) { openEngine() }
 
@@ -109,138 +88,137 @@ class LiteRtLmBackend(
         openEngine()
     }
 
-    fun close() {
-        // Best-effort. The process is going away with the accessibility service.
-        runCatching { engine?.close() }
-        engine = null
+    override suspend fun select(input: Observation): Decision = withContext(dispatcher) {
+        val current = engine
+        if (!ready || current == null) return@withContext Decision(null, detail = "model not ready or GPU unverified")
+        choose(current, input)
     }
 
-    override suspend fun complete(system: String, user: String): ModelResponse = withContext(dispatcher) {
+    /** Optional local v2 conversion stays separate from Gemma. Never load both engines together. */
+    suspend fun compare(stopped: () -> Boolean): List<SelectionRun> = withContext(dispatcher) {
+        openEngine()
+        val gpu = prefs.useGpu
+        val backend = label(gpu)
+        val results = mutableListOf(SelectorBenchmark.run(this@LiteRtLmBackend, backend, stopped))
+        if (stopped()) return@withContext results
+        val name = "andy-select-v2-2b"
+        val file = File(ModelLocator.external(app).parentFile, "$name.litertlm")
+        if (!ModelLocator.usable(file)) {
+            results += SelectionRun(name, backend, unavailable = "missing ${file.name}")
+            return@withContext results
+        }
+        closeEngine()
+        try {
+            val current = start(file.absolutePath, if (gpu) Backend.GPU() else Backend.CPU(), RoutingConfig.MAX_CONTEXT_TOKENS)
+            try {
+                val selector = object : ActionSelector {
+                    override val id = name
+                    override val ready = true
+                    override suspend fun select(input: Observation) = choose(current, input)
+                }
+                results += SelectorBenchmark.run(selector, backend, stopped)
+            } finally {
+                current.close()
+            }
+        } catch (error: Exception) {
+            results += SelectionRun(name, backend, unavailable = error.javaClass.simpleName)
+        } finally {
+            openEngine()
+        }
+        results
+    }
+
+    private fun choose(current: Engine, input: Observation): Decision {
+        val prompt = SelectionPrompt(input)
+        return try {
+            val (text, timing) = generate(current, SelectionPrompt.system, prompt.user, prompt.pattern)
+            val parsed = prompt.parse(text)
+            timing.copy(action = parsed.action, detail = parsed.detail)
+        } catch (error: Exception) {
+            Decision(null, detail = error.javaClass.simpleName)
+        }
+    }
+
+    /** Exercise unconstrained JSON separately, so a grammar cannot hide corrupted digits. */
+    suspend fun complete(system: String, user: String): ModelResponse = withContext(dispatcher) {
         val started = System.nanoTime()
         try {
             openEngine()
             val current = engine ?: return@withContext failed(started, _status.value.detail)
-            val turn = generate(current, system, user)
-            val sdkCalls = turn.calls.mapNotNull { call ->
-                ToolCallParser.validate(call.name, plainArgs(call.arguments))
-            }
-            val parsed = if (sdkCalls.isNotEmpty()) {
-                dev.skyfall.core.ParseOutcome(sdkCalls, syntaxOk = true)
-            } else {
-                ToolCallParser.parse(turn.text)
-            }
-            if (parsed.calls.isEmpty()) {
-                Log.w(TAG, "no tool call. raw=${turn.text.take(RawPreview)}")
-            }
-            ModelResponse(
-                text = turn.text,
-                calls = parsed.calls,
-                jsonValid = parsed.jsonValid,
-                ttftMs = turn.ttftMs,
-                totalMs = elapsedMs(started),
-                error = null,
-            )
-        } catch (error: Throwable) {
-            Log.e(TAG, "complete failed", error)
-            failed(started, error.message ?: error.javaClass.simpleName)
+            val (text, timing) = generate(current, system, user, pattern = null)
+            val parsed = ToolCallParser.parse(text)
+            ModelResponse(text, parsed.calls, parsed.jsonValid, timing.ttftMs ?: 0, elapsedMs(started))
+        } catch (error: Exception) {
+            failed(started, error.javaClass.simpleName)
         }
     }
 
-    private fun generate(current: Engine, system: String, user: String): Generated {
-        armConversation(constrained = true)
-        val primary = openConversation(current, system, withTools = true)
-        if (primary != null) {
-            val turned = runCatching { completeTurn(primary, user, required = true) }
-            runCatching { primary.close() }
-            turned.onSuccess { return it }
-            Log.w(TAG, "forced tool call failed; retrying", turned.exceptionOrNull())
-        }
-        armConversation(constrained = false)
-        val fallback = openConversation(current, system, withTools = true)
-            ?: openConversation(current, system, withTools = false)
-            ?: error("could not open a conversation")
+    @OptIn(ExperimentalApi::class)
+    private fun generate(
+        current: Engine, system: String, user: String, pattern: String?,
+    ): Pair<String, Decision> {
+        val config = ConversationConfig(
+            systemInstruction = Contents.of(system),
+            automaticToolCalling = false,
+            enableResponseFormat = pattern != null,
+            samplerConfig = SamplerConfig(
+                topK = RoutingConfig.SAMPLER_TOP_K,
+                topP = RoutingConfig.SAMPLER_TOP_P,
+                temperature = RoutingConfig.SAMPLER_TEMPERATURE,
+                seed = RoutingConfig.SAMPLER_SEED,
+            ),
+            thinkingConfig = ThinkingConfig(
+                enableThinking = RoutingConfig.THINKING_ENABLED,
+                thinkingTokenBudget = RoutingConfig.THINKING_TOKEN_BUDGET,
+            ),
+            maxOutputToken = if (pattern == null) 64 else 24,
+        )
+        val conversation = current.createConversation(config)
         try {
-            return completeTurn(fallback, user, required = false)
+            return completeTurn(conversation, user, pattern)
         } finally {
-            runCatching { fallback.close() }
+            conversation.close()
         }
     }
 
-    private fun completeTurn(conversation: Conversation, user: String, required: Boolean): Generated {
+    @OptIn(ExperimentalApi::class)
+    private fun completeTurn(conversation: Conversation, user: String, pattern: String?): Pair<String, Decision> {
         val started = System.nanoTime()
-        val turn = TurnAccumulator()
         val done = CountDownLatch(1)
         val failure = AtomicReference<Throwable>(null)
+        var first = 0L
+        var text = ""
         val callback = object : MessageCallback {
+            @Synchronized
             override fun onMessage(message: Message) {
-                turn.add(message, elapsedMs(started))
+                val chunk = message.contents.contents.mapNotNull { (it as? Content.Text)?.text }.joinToString("")
+                if (chunk.isNotBlank() && first == 0L) first = elapsedMs(started).coerceAtLeast(1L)
+                text = TurnText.absorb(text, chunk)
             }
 
-            override fun onDone() {
-                done.countDown()
-            }
+            override fun onDone() = done.countDown()
 
             override fun onError(throwable: Throwable) {
                 failure.set(throwable)
                 done.countDown()
             }
         }
-        if (required) {
-            conversation.sendMessageStream(user, callback, toolChoice = ToolChoice.Required)
-        } else {
-            conversation.sendMessageStream(user, callback)
+        conversation.sendMessageStream(user, callback, responseFormat = pattern?.let { ResponseFormat.regex(it) })
+        if (!done.await(30, TimeUnit.SECONDS)) {
+            conversation.cancelProcess()
+            error("model timed out")
         }
-        if (!done.await(TURN_TIMEOUT_SEC, TimeUnit.SECONDS)) error("model timed out")
         failure.get()?.let { throw it }
-        val benchmarkSeconds = readBenchmarkSeconds(conversation)
-        return Generated(turn.text(), turn.calls(), Ttft.resolveMs(benchmarkSeconds, turn.firstTokenMs))
+        val info = runCatching { conversation.getBenchmarkInfo() }.getOrNull()
+        fun duration(tokens: Int, speed: Double): Long? =
+            if (tokens > 0 && speed.isFinite() && speed > 0) (1000.0 * tokens / speed).toLong() else null
+        return text to Decision(
+            action = null,
+            ttftMs = Ttft.resolveMs(info?.timeToFirstTokenInSecond, first).takeIf { it > 0 },
+            prefillMs = info?.let { duration(it.lastPrefillTokenCount, it.lastPrefillTokensPerSecond) },
+            decodeMs = info?.let { duration(it.lastDecodeTokenCount, it.lastDecodeTokensPerSecond) },
+        )
     }
-
-    @OptIn(ExperimentalApi::class)
-    private fun readBenchmarkSeconds(conversation: Conversation): Double? {
-        val info = runCatching { conversation.getBenchmarkInfo() }
-            .onFailure { error -> Log.w(TAG, "benchmark TTFT unavailable", error) }
-            .getOrNull() ?: return null
-        if (info.timeToFirstTokenInSecond <= 0.0) {
-            Log.w(
-                TAG,
-                "benchmark TTFT was 0; prefill=${info.lastPrefillTokenCount} decode=${info.lastDecodeTokenCount}",
-            )
-        }
-        return info.timeToFirstTokenInSecond
-    }
-
-    @OptIn(ExperimentalApi::class)
-    private fun armConversation(constrained: Boolean) {
-        // The published schema is camelCase (openApp, nodeId). The SDK default rewrites
-        // those to snake_case, and validate() then drops the call as "no tool call".
-        ExperimentalFlags.convertCamelToSnakeCaseInToolDescription = false
-        ExperimentalFlags.enableConversationConstrainedDecoding = constrained
-    }
-
-    private fun openConversation(current: Engine, system: String, withTools: Boolean): Conversation? =
-        runCatching {
-            current.createConversation(
-                ConversationConfig(
-                    systemInstruction = Contents.of(system),
-                    tools = if (withTools) listOf(tool(SkyfallToolSet())) else emptyList(),
-                    automaticToolCalling = false,
-                    samplerConfig = SamplerConfig(
-                        topK = RoutingConfig.SAMPLER_TOP_K,
-                        topP = RoutingConfig.SAMPLER_TOP_P,
-                        temperature = RoutingConfig.SAMPLER_TEMPERATURE,
-                        seed = RoutingConfig.SAMPLER_SEED,
-                    ),
-                    thinkingConfig = ThinkingConfig(
-                        enableThinking = RoutingConfig.THINKING_ENABLED,
-                        thinkingTokenBudget = RoutingConfig.THINKING_TOKEN_BUDGET,
-                    ),
-                    maxOutputToken = RoutingConfig.MAX_OUTPUT_TOKENS,
-                ),
-            )
-        }.onFailure { error ->
-            Log.w(TAG, "createConversation tools=$withTools failed", error)
-        }.getOrNull()
 
     private fun openEngine() {
         val model = ModelLocator.resolve(app)
@@ -265,7 +243,6 @@ class LiteRtLmBackend(
         Engine.setNativeMinLogSeverity(LogSeverity.ERROR)
         val backend = if (wantGpu) Backend.GPU() else Backend.CPU()
         val opened = runCatching { start(model.absolutePath, backend, RoutingConfig.MAX_CONTEXT_TOKENS) }
-            .recoverCatching { start(model.absolutePath, backend, maxTokens = null) }
             .getOrElse { error ->
                 _status.value = ModelStatus(
                     ModelStatus.Phase.FAILED,
@@ -277,11 +254,13 @@ class LiteRtLmBackend(
             }
         engine = opened
         openGpu = wantGpu
-        _status.value = ModelStatus(ModelStatus.Phase.READY, label(wantGpu), "Ready", model.absolutePath)
+        _status.value = ModelStatus(
+            ModelStatus.Phase.READY, label(wantGpu), if (wantGpu) GPU_NOTE else "Ready", model.absolutePath,
+        )
     }
 
     @OptIn(ExperimentalApi::class)
-    private fun start(path: String, backend: Backend, maxTokens: Int?): Engine {
+    private fun start(path: String, backend: Backend, maxTokens: Int): Engine {
         // getBenchmarkInfo() throws, and we used to record that as TTFT 0ms.
         ExperimentalFlags.enableBenchmark = true
         val config = EngineConfig(
@@ -304,6 +283,7 @@ class LiteRtLmBackend(
         runCatching { engine?.close() }
         engine = null
         openGpu = null
+        gpuVerified = false
     }
 
     private fun initialStatus(): ModelStatus {
@@ -324,66 +304,4 @@ class LiteRtLmBackend(
     private fun label(gpu: Boolean) = if (gpu) "GPU" else "CPU"
 
     private fun elapsedMs(started: Long) = (System.nanoTime() - started) / 1_000_000L
-
-    private fun plainArgs(arguments: Map<String, Any?>): Map<String, Any?> =
-        arguments.mapValues { (_, value) ->
-            when (value) {
-                is JsonPrimitive -> when {
-                    value.isBoolean -> value.asBoolean
-                    value.isNumber -> value.asNumber
-                    value.isString -> value.asString
-                    else -> value.toString()
-                }
-                else -> value
-            }
-        }
-
-    private class TurnAccumulator {
-        private val text = StringBuilder()
-        private val calls = ArrayList<ToolCall>()
-        private val seen = HashSet<String>()
-        private val channels = LinkedHashMap<String, String>()
-        var firstTokenMs: Long = 0L
-            private set
-
-        @Synchronized
-        fun add(message: Message, elapsedMs: Long) {
-            val chunk = message.contents.contents.mapNotNull { (it as? Content.Text)?.text }.joinToString("")
-            val next = TurnText.absorb(text.toString(), chunk)
-            if (next != text.toString()) {
-                text.clear()
-                text.append(next)
-            }
-            message.channels.forEach { (name, value) ->
-                if (name.equals("thought", ignoreCase = true)) return@forEach
-                channels[name] = TurnText.absorb(channels[name].orEmpty(), value)
-            }
-            for (call in message.toolCalls) {
-                val key = call.name + "\u0000" + call.arguments.entries.joinToString(",") { "${it.key}=${it.value}" }
-                if (seen.add(key)) calls += call
-            }
-            val hasContent = chunk.isNotBlank() || message.toolCalls.isNotEmpty() ||
-                message.channels.any { !it.key.equals("thought", ignoreCase = true) && it.value.isNotBlank() }
-            if (hasContent && firstTokenMs == 0L) firstTokenMs = elapsedMs.coerceAtLeast(1L)
-        }
-
-        fun text(): String = buildString {
-            append(text)
-            channels.values.forEach { value ->
-                if (value.isBlank()) return@forEach
-                if (isNotEmpty()) append('\n')
-                append(value)
-            }
-        }
-
-        fun calls(): List<ToolCall> = calls.toList()
-    }
-
-    private data class Generated(val text: String, val calls: List<ToolCall>, val ttftMs: Long)
-
-    companion object {
-        private const val TAG = "Skyfall"
-        private const val TURN_TIMEOUT_SEC = 90L
-        private const val RawPreview = 240
-    }
 }

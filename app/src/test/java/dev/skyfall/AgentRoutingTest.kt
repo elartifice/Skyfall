@@ -1,16 +1,16 @@
 package dev.skyfall
 
 import dev.skyfall.agent.SkyfallAgent
+import dev.skyfall.core.ActionSelector
 import dev.skyfall.core.AgentAction
-import dev.skyfall.core.AgentModelBackend
-import dev.skyfall.core.AnswerText
+import dev.skyfall.core.Decision
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.JsonSelfTest
 import dev.skyfall.core.ModelResponse
 import dev.skyfall.core.NoVision
+import dev.skyfall.core.Observation
 import dev.skyfall.core.Paths
-import dev.skyfall.core.RawLog
 import dev.skyfall.core.RoutingConfig
 import dev.skyfall.core.RunSignals
 import dev.skyfall.core.SettingsIntents
@@ -70,7 +70,7 @@ class AgentRoutingTest {
     fun failedFastPathFallsThroughAndSettingsIntentsDoNot() = runBlocking {
         var opens = 0
         val port = object : DevicePort {
-            override fun captureTree() = emptyList<UiNode>()
+            override fun captureTree() = listOf(node(8, "Not A Real App"))
             override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult = when (action) {
                 is AgentAction.OpenApp -> {
                     opens++
@@ -80,15 +80,7 @@ class AgentRoutingTest {
                 else -> ExecResult(true, action.display())
             }
         }
-        val model = FakeModel {
-            ModelResponse(
-                text = "",
-                calls = listOf(dev.skyfall.core.ParsedToolCall("openApp", mapOf("name" to "Settings"))),
-                jsonValid = true,
-                ttftMs = 12,
-                totalMs = 40,
-            )
-        }
+        val model = FakeModel { Decision(AgentAction.Tap(8), ttftMs = 12) }
         val missed = SkyfallAgent(port, model, NoVision, ImmediateSignals, settle = false)
             .run("open Not A Real App")
         assertEquals(1, model.calls)
@@ -103,45 +95,23 @@ class AgentRoutingTest {
     }
 
     @Test
-    fun screenQuestionIgnoresAnEchoedQuestionAndKeepsTheAnswer() = runBlocking {
-        val echo = FakeModel {
-            ModelResponse("What is on this screen?", emptyList(), false, 20, 100)
-        }
-        val echoed = SkyfallAgent(ScriptedPort(listOf(listOf(node(1, "Clock")))), echo, NoVision, ImmediateSignals, settle = false)
-            .run("What is on this screen?")
-        assertFalse(echoed.single().pass)
-        assertTrue(echoed.single().detail.contains("no tool call"))
-        assertTrue(echoed.single().detail.contains("What is on this screen?"))
-        assertTrue(echoed.single().detail.length <= "no tool call: ".length + RawLog.LIMIT + 1)
-
-        val mixed = FakeModel {
-            ModelResponse("What is on this screen?\nA clock with an Alarm tab", emptyList(), false, 20, 100)
-        }
-        val answered = SkyfallAgent(ScriptedPort(listOf(listOf(node(1, "Clock")))), mixed, NoVision, ImmediateSignals, settle = false)
-            .run("What is on this screen?")
-        assertEquals("A clock with an Alarm tab", answered.single().args["text"])
-        assertTrue(StandardEval.judge("screen-qa", answered))
-        assertFalse(AnswerText.isEcho(answered.single().args.getValue("text"), "What is on this screen?"))
+    fun screenQuestionsQuoteOnlyObservedLabels() = runBlocking {
+        val port = ScriptedPort(listOf(listOf(node(1, "Clock"), node(2, "Timer"))))
+        val steps = SkyfallAgent(port, BoomModel(), NoVision, ImmediateSignals, settle = false)
+            .run("What's on my screen?")
+        assertEquals("Clock · Timer", steps.single().args["text"])
+        assertEquals(Paths.FAST, steps.single().path)
+        assertTrue(StandardEval.judge("screen-qa", steps))
     }
 
     @Test
-    fun screenQuestionUsesGemmaWhenTheTreeHasText() = runBlocking {
-        val port = ScriptedPort(listOf(listOf(node(1, "Settings"), node(2, "Search"))))
-        val model = FakeModel {
-            ModelResponse(
-                text = "A settings list",
-                calls = emptyList(),
-                jsonValid = false,
-                ttftMs = 30,
-                totalMs = 80,
-            )
-        }
-        val steps = SkyfallAgent(port, model, NoVision, ImmediateSignals, settle = false)
-            .run("What is on this screen?")
-        assertEquals(1, model.calls)
-        assertEquals(Paths.GEMMA, steps.single().path)
-        assertEquals("answer", steps.single().tool)
-        assertTrue(StandardEval.judge("screen-qa", steps))
+    fun emptyTreeAndEchoedQuestionsHaveNoGroundedAnswer() = runBlocking {
+        val question = "What is on this screen?"
+        val agent = SkyfallAgent(
+            ScriptedPort(listOf(emptyList(), listOf(node(1, question)))),
+            BoomModel(), NoVision, ImmediateSignals, settle = false,
+        )
+        repeat(2) { assertFalse(agent.run(question).single().pass) }
     }
 
     @Test
@@ -154,7 +124,9 @@ class AgentRoutingTest {
         val steps = SkyfallAgent(ScriptedPort(listOf(emptyList())), BoomModel(), vision, ImmediateSignals, settle = false)
             .run("What is on this screen?")
         assertEquals(Paths.VLM, steps.single().path)
-        assertTrue(StandardEval.judge("screen-qa", steps))
+        assertTrue(steps.single().executed)
+        // Cloud prose needs human review before it counts as grounded.
+        assertFalse(StandardEval.judge("screen-qa", steps))
     }
 
     @Test
@@ -169,7 +141,7 @@ class AgentRoutingTest {
         }
         val signals = object : RunSignals {
             override fun stopped() = false
-            override suspend fun confirm(action: AgentAction) = false
+            override suspend fun confirm(action: AgentAction, preview: String) = false
             override fun overlay(title: String, subtitle: String, countdownSec: Int?) = Unit
         }
         val steps = SkyfallAgent(port, BoomModel(), NoVision, signals, settle = false)
@@ -230,6 +202,9 @@ class AgentRoutingTest {
         )
         assertTrue(good.pass)
         assertTrue(good.jsonValid)
+        val markup = ModelResponse("call:tap{nodeId:3}",
+            listOf(dev.skyfall.core.ParsedToolCall("tap", mapOf("nodeId" to "3"))), true, 12L, 40L)
+        assertFalse(JsonSelfTest.grade(probe, markup, "GPU").pass)
         val bad = JsonSelfTest.grade(
             probe,
             ModelResponse("{bad", emptyList(), false, 5L, 9L, null),
@@ -240,19 +215,21 @@ class AgentRoutingTest {
         assertEquals("GPU", bad.backend)
     }
 
-    private class BoomModel : AgentModelBackend {
+    private class BoomModel : ActionSelector {
         var calls = 0
+        override val id = "gemma-4-e2b"
         override val ready = true
-        override suspend fun complete(system: String, user: String): ModelResponse {
+        override suspend fun select(input: Observation): Decision {
             calls++
             error("model should not run")
         }
     }
 
-    private class FakeModel(private val reply: () -> ModelResponse) : AgentModelBackend {
+    private class FakeModel(private val reply: () -> Decision) : ActionSelector {
         var calls = 0
+        override val id = "gemma-4-e2b"
         override val ready = true
-        override suspend fun complete(system: String, user: String): ModelResponse {
+        override suspend fun select(input: Observation): Decision {
             calls++
             return reply()
         }
@@ -285,6 +262,6 @@ class AgentRoutingTest {
 
 private object ImmediateSignals : RunSignals {
     override fun stopped() = false
-    override suspend fun confirm(action: AgentAction) = true
+    override suspend fun confirm(action: AgentAction, preview: String) = true
     override fun overlay(title: String, subtitle: String, countdownSec: Int?) = Unit
 }

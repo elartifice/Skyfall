@@ -8,7 +8,6 @@ object RoutingConfig {
     const val DEFAULT_USE_GPU = false
     const val THINKING_ENABLED = false
     const val THINKING_TOKEN_BUDGET = 0
-    const val MAX_OUTPUT_TOKENS = 256
     const val MAX_CONTEXT_TOKENS = 2048
     const val SAMPLER_TOP_K = 8
     const val SAMPLER_TOP_P = 0.9
@@ -36,6 +35,11 @@ data class RawNode(
     val visible: Boolean = true,
     val packageName: String = "",
     val children: List<RawNode> = emptyList(),
+    val viewId: String = "",
+    val focused: Boolean = false,
+    val selected: Boolean = false,
+    val windowId: Int = 0,
+    val primaryLabel: String = "",
 )
 
 data class UiNode(
@@ -48,6 +52,11 @@ data class UiNode(
     val scrollable: Boolean,
     val packageName: String = "",
     val sourceKey: Int = 0,
+    val viewId: String = "",
+    val focused: Boolean = false,
+    val selected: Boolean = false,
+    val windowId: Int = 0,
+    val primaryLabel: String = "",
 ) {
     val label: String
         get() = when {
@@ -132,6 +141,7 @@ data class StepLog(
     val executed: Boolean,
     val pass: Boolean,
     val detail: String,
+    val confirmationMs: Long = 0,
 )
 
 data class ExecResult(val ok: Boolean, val detail: String)
@@ -153,12 +163,8 @@ data class VisionAnswer(
 
 interface DevicePort {
     fun captureTree(): List<UiNode>
+    fun keyboardUp(): Boolean? = null
     suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult
-}
-
-interface AgentModelBackend {
-    val ready: Boolean
-    suspend fun complete(system: String, user: String): ModelResponse
 }
 
 interface VisionFallback {
@@ -174,6 +180,6 @@ object NoVision : VisionFallback {
 
 interface RunSignals {
     fun stopped(): Boolean
-    suspend fun confirm(action: AgentAction): Boolean
+    suspend fun confirm(action: AgentAction, preview: String): Boolean
     fun overlay(title: String, subtitle: String, countdownSec: Int?)
 }

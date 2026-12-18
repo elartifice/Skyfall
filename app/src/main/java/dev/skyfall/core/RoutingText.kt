@@ -10,41 +10,11 @@ object AnswerText {
         return answer == asked || answer == "command $asked"
     }
 
-    fun fromModel(raw: String, question: String): String? {
-        val kept = ArrayList<String>()
-        for (line in raw.lines()) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) continue
-            if (trimmed.startsWith("UI:")) continue
-            if (trimmed.startsWith("Command:")) continue
-            if (isEcho(trimmed, question)) continue
-            kept += trimmed
-        }
-        var joined = kept.joinToString("\n").trim()
-        val asked = question.trim()
-        if (asked.isNotBlank() && joined.startsWith(asked, ignoreCase = true)) {
-            joined = joined.substring(asked.length).trimStart(' ', ':', '-', '\n', '.')
-        }
-        if (joined.isBlank() || isEcho(joined, question)) return null
-        return joined
-    }
-
     private fun norm(value: String): String = value.lowercase()
         .trim()
         .trimEnd('.', '!', '?')
         .replace(Regex("\\s+"), " ")
         .trim()
-}
-
-object RawLog {
-    const val LIMIT = 240
-
-    fun withRaw(reason: String, raw: String): String {
-        val clipped = raw.trim().replace(Regex("\\s+"), " ")
-        if (clipped.isBlank()) return reason
-        val shown = if (clipped.length <= LIMIT) clipped else clipped.take(LIMIT) + "…"
-        return "$reason: $shown"
-    }
 }
 
 /** Streaming chunks are either deltas or the full text so far. */

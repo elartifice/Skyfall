@@ -36,9 +36,10 @@ class ListeningService : Service() {
         return try {
             startInForeground()
             SkyfallApp.from(this).runtime.onMicServiceReady()
-            START_STICKY
+            START_NOT_STICKY
         } catch (error: Throwable) {
             Log.e(TAG, "microphone foreground service rejected", error)
+            SkyfallApp.from(this).runtime.onMicServiceFailed()
             stopSelf()
             START_NOT_STICKY
         }

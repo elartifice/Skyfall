@@ -1,5 +1,7 @@
 # Skyfall — Experiment #1
 
+> Original experiment and release 7 baseline. For the revised action selector, draft rules and screen description test, see [REVIEW.md](REVIEW.md).
+
 ## The monkey
 
 A tiny Kotlin Android app can run five real voice commands on a Pixel 8 Pro

@@ -1,148 +1,121 @@
 package dev.skyfall.core
 
 object FastPath {
-    private val clauseSplit = Regex(
-        """\s+(?:and then|then)\s+|\s+and\s+(?=(?:tap|press|click|touch|hit|open|launch|start|scroll|swipe|go|type|enter|write)\b)""",
-        RegexOption.IGNORE_CASE,
+    private val split = Regex(
+        """(?i)\s+(?:and then|then)\s+|\s+and\s+(?=(?:tap|press|click|touch|hit|open|launch|start|scroll|swipe|go|type|enter|write)\b)""",
     )
-    private val backPattern = Regex(
-        """^(?:please\s+)?(?:go\s+back|press\s+back|navigate\s+back|back)$""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val scrollPattern = Regex(
-        """^(?:please\s+)?(?:scroll|swipe)\s+(up|down)$""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val openPattern = Regex(
-        """^(?:please\s+)?(?:open|launch|start)\s+(.+)$""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val typeHead = Regex(
-        """^(?:please\s+)?(?:type|enter|write)\s+""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val typeSep = Regex(
-        """\s+(?:into|in|on)\s+(?:the\s+)?""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val tapPattern = Regex(
-        """^(?:please\s+)?(?:tap|press|click|touch|hit)\s+(?:on\s+)?(?:the\s+)?(.+)$""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val screenQuestion = Regex(
-        """^(?:what(?:'s| is) on (?:this|the) screen|describe (?:this|the) screen)\??$""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val visualCue = Regex(
-        """\b(?:color|colour|photo|picture|image|look)\b""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val connector = Regex("""\b(?:and|then)\b""", RegexOption.IGNORE_CASE)
+    private val back = Regex("""(?i)(?:go |press |navigate )?back""")
+    private val scroll = Regex("""(?i)(?:scroll|swipe) (up|down)""")
+    private val open = Regex("""(?i)(?:open|launch|start) (?:the )?(.+?)(?: app)?""")
+    private val tap = Regex("""(?i)(?:tap|press|click|touch|hit|go to) (?:on )?(?:the )?(.+)""")
+    private val send = Regex("""(?i)(?:(?:tap|press|click|touch|hit) (?:on )?(?:the )?)?(?:send(?: (?:the )?message)?|enviar(?: mensaje)?)(?: button)?""")
+    private val type = Regex("""(?is)^(?:please\s+)?(?:type|enter|write)\s+""")
+    private val field = Regex("""(?i)\s+(?:into|in|on)\s+(?:the\s+)?""")
+    private val screen = Regex("""(?i)(?:what(?:['’]s| is) on (?:my|this|the) screen|describe (?:my|this|the) screen|¿?qué hay en mi pantalla)""")
+    private val pixels = Regex("""(?i)\b(?:color|colour|photo|picture|image|look)\b""")
+    private val question = Regex("""(?i)^(?:what|which|who|why|when|where|how|describe|is|are|can you see|do you see|¿)\b""")
 
-    fun splitClauses(utterance: String): List<String> {
-        val trimmed = utterance.trim()
-        if (trimmed.isEmpty()) return emptyList()
-        return trimmed.split(clauseSplit).map { it.trim() }.filter { it.isNotEmpty() }
+    // Dictation owns the rest of the utterance. Its contents cannot become another command.
+    fun splitClauses(utterance: String): List<String> = buildList {
+        var rest = utterance.trim()
+        while (rest.isNotEmpty()) {
+            val boundary = if (type.containsMatchIn(rest)) null else split.find(rest)
+            if (boundary == null) {
+                add(rest)
+                break
+            }
+            add(rest.substring(0, boundary.range.first).trim())
+            rest = rest.substring(boundary.range.last + 1).trim()
+        }
     }
 
-    fun isScreenQuestion(utterance: String): Boolean {
-        val collapsed = collapse(utterance).trimEnd('.', '!', '?').trim()
-        return screenQuestion.matches(collapsed) || screenQuestion.matches("$collapsed?")
-    }
+    private fun clean(value: String) = value.trim().replace(Regex("""\s+"""), " ")
+        .trimEnd('.', '!', '?').replaceFirst(Regex("(?i)^please "), "")
 
-    fun needsPixels(utterance: String, nodes: List<UiNode>): Boolean {
-        if (!isScreenQuestion(utterance) && !visualCue.containsMatchIn(utterance)) return false
-        val thin = nodes.count { it.label.isNotBlank() } < 2
-        return thin || visualCue.containsMatchIn(utterance)
-    }
+    fun isScreenQuestion(utterance: String) = screen.matches(clean(utterance))
+
+    fun isQuestion(utterance: String) = isScreenQuestion(utterance) || question.containsMatchIn(clean(utterance))
+
+    fun needsPixels(utterance: String, nodes: List<UiNode>): Boolean =
+        isQuestion(utterance) && (pixels.containsMatchIn(utterance) ||
+            isScreenQuestion(utterance) && nodes.none { it.label.isNotBlank() })
+
+    fun isWriteRequest(clause: String): Boolean =
+        type.containsMatchIn(clause.trim()) || send.matches(clean(clause))
 
     fun match(utterance: String, nodes: List<UiNode>): AgentAction? {
-        val collapsed = collapse(utterance).trimEnd('.', '!', '?').trim()
-        if (collapsed.isEmpty() || isScreenQuestion(collapsed)) return null
+        val clause = clean(utterance)
+        if (clause.isEmpty() || isQuestion(clause)) return null
+        if (back.matches(clause)) return AgentAction.Back
+        scroll.matchEntire(clause)?.let { return AgentAction.Scroll(it.groupValues[1].lowercase()) }
 
-        if (backPattern.matches(collapsed)) return AgentAction.Back
-
-        scrollPattern.matchEntire(collapsed)?.let { match ->
-            return AgentAction.Scroll(match.groupValues[1].lowercase())
+        if (send.matches(clause)) {
+            val button = nodes.singleOrNull { node ->
+                node.clickable && !node.editable && node.packageName != "dev.skyfall" &&
+                    (listOf(node.text, node.contentDescription).any {
+                        norm(it) in setOf("send", "send message", "send button", "enviar", "enviar mensaje")
+                    } || node.viewId in setOf("send", "send_button", "send_message"))
+            }
+            return button?.let { AgentAction.Tap(it.id) }
         }
 
-        openPattern.matchEntire(collapsed)?.let { match ->
-            val name = stripAppFluff(match.groupValues[1])
-            SettingsIntents.resolve(name)?.let { return AgentAction.OpenSettings(it) }
-            if (name.isBlank() || connector.containsMatchIn(name)) return null
+        if (type.containsMatchIn(utterance.trim())) {
+            val rest = type.replaceFirst(utterance.trim(), "")
+            val fields = nodes.filter { it.editable && it.packageName != "dev.skyfall" }
+            val sep = field.findAll(rest).lastOrNull()
+            if (sep != null) {
+                val target = rest.substring(sep.range.last + 1).trimEnd('.', '!', '?')
+                val node = bestNode(target, fields, editableOnly = true)
+                if (node != null) return typeInto(node, rest.substring(0, sep.range.first))
+                if (target.lowercase() in setOf("search", "message", "email", "password")) return null
+            }
+            val editor = if (fields.any { it.packageName == AppRoutes.WHATSAPP }) {
+                fields.singleOrNull(AppRoutes::messageField)
+            } else {
+                fields.singleOrNull { it.focused } ?: fields.singleOrNull()
+            } ?: return null
+            return typeInto(editor, rest)
+        }
+
+        open.matchEntire(clause)?.let {
+            val name = it.groupValues[1].trim()
+            SettingsIntents.resolve(name)?.let { intent -> return AgentAction.OpenSettings(intent) }
+            if (name.isBlank() || Regex("""(?i)\b(?:and|then)\b""").containsMatchIn(name)) return null
             return AgentAction.OpenApp(name)
         }
-
-        if (typeHead.containsMatchIn(collapsed)) {
-            val rest = typeHead.replace(collapsed, "")
-            val sep = typeSep.findAll(rest).lastOrNull() ?: return null
-            val text = rest.substring(0, sep.range.first).trim().trim('"', '\'')
-            val target = rest.substring(sep.range.last + 1).trim().trim('"', '\'')
-            if (text.isEmpty() || target.isEmpty()) return null
-            val node = bestNode(target, nodes, editableOnly = true) ?: return null
-            return AgentAction.Type(node.id, text)
-        }
-
-        tapPattern.matchEntire(collapsed)?.let { match ->
-            val node = bestNode(match.groupValues[1], nodes, editableOnly = false) ?: return null
+        tap.matchEntire(clause)?.let {
+            val node = bestNode(it.groupValues[1], nodes, editableOnly = false) ?: return null
             return AgentAction.Tap(node.id)
         }
-
         return null
+    }
+
+    private fun typeInto(editor: UiNode, content: String): AgentAction.Type? {
+        val text = content.trim().removeSurrounding("\"")
+        return if (text.isBlank()) null else AgentAction.Type(editor.id, text)
     }
 
     fun bestNode(query: String, nodes: List<UiNode>, editableOnly: Boolean): UiNode? {
         val q = norm(query)
-        if (q.isBlank()) return null
-        val pool = if (editableOnly) nodes.filter { it.editable } else nodes
-        data class Hit(val quality: Int, val node: UiNode)
-        val hits = pool.mapNotNull { node ->
-            val labels = listOf(node.text, node.contentDescription).map { norm(it) }.filter { it.isNotBlank() }
-            var quality = 0
-            for (label in labels) {
-                val score = scoreLabel(label, q)
-                if (score > quality) quality = score
+        if (q.isEmpty()) return null
+        val hits = nodes.filter { if (editableOnly) it.editable else it.clickable }
+            .map { node ->
+                val score = listOf(node.text, node.contentDescription, node.primaryLabel).maxOf {
+                    val label = norm(it)
+                    when {
+                        label == q -> 4
+                        label == q + "s" || label == q + "es" -> 3
+                        label.startsWith("$q tab") || label.startsWith("$q button") -> 2
+                        q.length >= 3 && label.startsWith("$q ") -> 1
+                        else -> 0
+                    }
+                }
+                node to score
             }
-            if (quality == 0) null else Hit(quality, node)
-        }
-        if (hits.isEmpty()) return null
-        val top = hits.maxOf { it.quality }
-        var winners = hits.filter { it.quality == top }
-        val clickable = winners.filter { it.node.clickable || it.node.editable }
-        if (clickable.isNotEmpty() && (clickable.size == 1 || top >= 90)) winners = clickable
-        val distinctIds = winners.map { it.node.id }.distinct()
-        if (distinctIds.size > 1 && top < 100) return null
-        return winners.first().node
+        val best = hits.maxOfOrNull { it.second } ?: return null
+        return hits.singleOrNull { it.second == best && best > 0 }?.first
     }
 
-    private fun scoreLabel(label: String, query: String): Int = when {
-        label == query -> 100
-        label == "${query}s" || label == "${query}es" -> 96
-        label.startsWith("$query ") && suffixWord(label.removePrefix("$query ")) -> 92
-        label.startsWith(query) && label.length <= query.length + 3 -> 90
-        query.startsWith(label) && label.length >= 4 -> 80
-        query.length >= 3 && label.split(" ").any { it == query || it == "${query}s" } -> 70
-        query.length >= 3 && label.contains(query) -> 60
-        else -> 0
-    }
-
-    private fun suffixWord(rest: String): Boolean {
-        val first = rest.substringBefore(' ')
-        return first in setOf("tab", "button", "icon", "page", "screen")
-    }
-
-    private fun stripAppFluff(name: String): String {
-        var value = name.trim()
-        value = Regex("""^the\s+""", RegexOption.IGNORE_CASE).replace(value, "")
-        value = Regex("""\s+app$""", RegexOption.IGNORE_CASE).replace(value, "")
-        return value.trim()
-    }
-
-    private fun collapse(value: String): String = value.trim().replace(Regex("\\s+"), " ")
-
-    private fun norm(value: String): String = value.lowercase()
-        .replace("&", " and ")
-        .replace(Regex("[^a-z0-9]+"), " ")
-        .trim()
-        .replace(Regex(" +"), " ")
+    internal fun norm(value: String): String = value.lowercase().replace("&", " and ")
+        .replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
 }

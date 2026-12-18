@@ -2,6 +2,7 @@ package dev.skyfall
 
 import android.speech.SpeechRecognizer
 import dev.skyfall.core.SpeechErrors
+import dev.skyfall.core.VoiceLoop
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -46,6 +47,17 @@ class SpeechErrorsTest {
         )
         assertEquals("Speech recognition failed (99).", SpeechErrors.plain(99))
         assertFalse(SpeechErrors.retryWithDefault(99))
+    }
+
+    @Test
+    fun retriesAreBoundedAndNeverRetryPermissionOrUnsupportedLanguage() {
+        assertEquals(300L, VoiceLoop.retryDelay(SpeechErrors.NO_MATCH, 0))
+        assertEquals(300L, VoiceLoop.retryDelay(SpeechErrors.RECOGNIZER_BUSY, 0))
+        assertEquals(600L, VoiceLoop.retryDelay(SpeechErrors.NETWORK_TIMEOUT, 1))
+        assertEquals(2400L, VoiceLoop.retryDelay(SpeechErrors.SERVER_DISCONNECTED, 100))
+        assertEquals(5000L, VoiceLoop.retryDelay(SpeechErrors.TOO_MANY_REQUESTS, 1))
+        assertEquals(null, VoiceLoop.retryDelay(SpeechErrors.INSUFFICIENT_PERMISSIONS, 0))
+        assertEquals(null, VoiceLoop.retryDelay(SpeechErrors.LANGUAGE_NOT_SUPPORTED, 0))
     }
 
     @Test

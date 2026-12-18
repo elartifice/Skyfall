@@ -77,8 +77,8 @@ fun ChatScreen(
     onSuggest: (String) -> Unit,
     onSettings: () -> Unit,
     onUpdate: () -> Unit,
-    pulse: Boolean = true,
     modifier: Modifier = Modifier,
+    pulse: Boolean = true,
 ) {
     val ordered = runs.asReversed()
     val listState = rememberLazyListState()
@@ -140,7 +140,7 @@ private fun TopBar(chip: String, ready: Boolean, onSettings: () -> Unit) {
         Spacer(Modifier.width(4.dp))
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onSettings)
                 .semantics { contentDescription = settingsCd },

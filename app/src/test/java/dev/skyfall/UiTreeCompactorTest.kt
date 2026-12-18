@@ -32,7 +32,7 @@ class UiTreeCompactorTest {
     }
 
     @Test
-    fun pixelClockCopiesAHiddenAlarmLabelOntoTheTab() {
+    fun pixelClockUsesTheVisibleLabelOnTheTab() {
         val tab = RawNode(
             className = "com.google.android.material.navigation.NavigationBarItemView",
             text = "",
@@ -62,7 +62,7 @@ class UiTreeCompactorTest {
         )
         val nodes = UiTreeCompactor.compact(tab)
         assertEquals(1, nodes.size)
-        assertEquals("ALARM", nodes[0].text)
+        assertEquals("Alarm", nodes[0].text)
         assertTrue(nodes[0].clickable)
     }
 
@@ -179,6 +179,18 @@ class UiTreeCompactorTest {
             "[1] RecyclerView |  | scrollable\n[2] TextView | Today | -",
             text,
         )
+    }
+
+    @Test
+    fun aLongTranscriptKeepsTheEditorAndSendControlInReadingOrder() {
+        val line = RawNode(0, "TextView", "A message", "", false, false, false)
+        val editor = line.copy(className = "EditText", text = "", editable = true, viewId = "entry")
+        val send = line.copy(className = "Button", text = "Send", clickable = true)
+        val root = line.copy(className = "FrameLayout", children = List(60) { line } + editor + send)
+        val nodes = UiTreeCompactor.compact(root)
+        assertEquals(48, nodes.size)
+        assertEquals("entry", nodes[46].viewId)
+        assertEquals("Send", nodes[47].text)
     }
 
     @Test

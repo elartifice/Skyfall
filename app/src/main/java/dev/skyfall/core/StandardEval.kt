@@ -1,5 +1,9 @@
 package dev.skyfall.core
 
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
+import com.google.gson.Strictness
+
 data class EvalCommand(
     val id: String,
     val utterance: String,
@@ -45,7 +49,7 @@ object StandardEval {
         EvalCommand(
             id = "screen-qa",
             utterance = "What is on this screen?",
-            summary = "Gemma reads the tree, or the vision model answers if the tree is thin.",
+            summary = "Read visible labels, or use configured vision for an empty tree.",
         ),
     )
 
@@ -70,13 +74,13 @@ object StandardEval {
             step.executed &&
                 step.tool == "answer" &&
                 step.args["text"].orEmpty().isNotBlank() &&
-                (step.path == Paths.GEMMA || step.path == Paths.VLM)
+                step.path == Paths.FAST && step.pass
         }
         else -> false
     }
 
     private fun ordered(steps: List<StepLog>, vararg checks: (StepLog) -> Boolean): Boolean {
-        if (steps.size < checks.size) return false
+        if (steps.size != checks.size) return false
         return checks.indices.all { index -> checks[index](steps[index]) }
     }
 
@@ -96,6 +100,8 @@ object StandardEval {
 }
 
 object JsonSelfTest {
+    private val strict = GsonBuilder().setStrictness(Strictness.STRICT).create()
+
     data class Probe(
         val id: String,
         val prompt: String,
@@ -112,7 +118,7 @@ object JsonSelfTest {
     )
 
     fun grade(probe: Probe, response: ModelResponse, backend: String): SelfTestResult {
-        val call = response.calls.firstOrNull()
+        val call = response.calls.singleOrNull()
         val argsOk = call != null &&
             call.name == probe.tool &&
             call.arguments.keys == probe.args.keys &&
@@ -120,10 +126,14 @@ object JsonSelfTest {
                 val actual = call.arguments[key]
                 if (key == "direction") actual.equals(value, ignoreCase = true) else actual == value
             }
-        val pass = response.error == null && response.jsonValid && argsOk
+        val valid = response.jsonValid && call != null && runCatching {
+            val obj = strict.fromJson(response.text, JsonObject::class.java)
+            obj.keySet() == setOf("name", "arguments") && obj.getAsJsonObject("arguments") != null
+        }.getOrDefault(false)
+        val pass = response.error == null && valid && argsOk
         val detail = when {
             response.error != null -> response.error
-            !response.jsonValid -> response.calls.firstOrNull()?.let { "schema" } ?: "invalid json"
+            !valid -> "invalid json"
             !argsOk -> "expected ${probe.tool} ${probe.args}"
             else -> "ok"
         }
@@ -131,7 +141,7 @@ object JsonSelfTest {
             id = probe.id,
             prompt = probe.prompt,
             backend = backend,
-            jsonValid = response.jsonValid,
+            jsonValid = valid,
             pass = pass,
             ttftMs = response.ttftMs,
             totalMs = response.totalMs,

@@ -104,6 +104,8 @@
     <string name="self_test">JSON self-test</string>
     <string name="self_test_note">Five tool-call prompts on the current CPU or GPU choice.</string>
     <string name="run_self_test">Run JSON self-test</string>
+    <string name="compare_models">Compare models</string>
+    <string name="compare_note">Ten simulated decisions per installed model. No taps or typing. Copy JSON exports benchmark results only.</string>
     <string name="log">Log</string>
     <string name="copy_json">Copy JSON</string>
     <string name="no_commands">No commands yet.</string>

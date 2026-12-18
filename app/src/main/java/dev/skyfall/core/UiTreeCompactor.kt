@@ -29,13 +29,13 @@ object UiTreeCompactor {
         val enriched = enrich(root)
         val kept = ArrayList<RawNode>()
         fun visit(node: RawNode, ancestorLabel: String?) {
-            if (kept.size >= maxNodes) return
             if (!node.visible) {
                 node.children.forEach { visit(it, ancestorLabel) }
                 return
             }
             val label = displayLabel(node)
-            val covered = !node.clickable && !node.editable && !node.scrollable &&
+            // The parent can inherit the words, but not the child's identity (e.g. a chat title).
+            val covered = node.viewId.isEmpty() && !node.clickable && !node.editable && !node.scrollable &&
                 ancestorLabel != null &&
                 label.isNotBlank() &&
                 ancestorLabel.lowercase().contains(label.lowercase())
@@ -45,22 +45,38 @@ object UiTreeCompactor {
             node.children.forEach { visit(it, nextAncestor) }
         }
         visit(enriched, null)
-        return kept.mapIndexed { index, node ->
+        // Preserve tree order, but do not let a long transcript evict the editor and buttons.
+        val selected = if (kept.size <= maxNodes) kept.indices.toList() else kept.indices.sortedBy { index ->
+            val node = kept[index]
+            when {
+                node.editable -> 0
+                node.clickable || node.scrollable -> 1
+                else -> 2
+            }
+        }.take(maxNodes).sorted()
+        return selected.mapIndexed { index, position ->
+            val node = kept[position]
             UiNode(
                 id = index + 1,
                 className = shortClass(node.className),
-                text = collapse(node.text).take(80),
+                // Keep the entire draft in memory for the post-countdown equality check.
+                text = if (node.editable) node.text else collapse(node.text).take(80),
                 contentDescription = collapse(node.contentDescription).take(80),
                 clickable = node.clickable,
                 editable = node.editable,
                 scrollable = node.scrollable,
                 packageName = node.packageName,
                 sourceKey = node.sourceKey,
+                viewId = node.viewId,
+                focused = node.focused,
+                selected = node.selected,
+                windowId = node.windowId,
+                primaryLabel = node.primaryLabel.ifBlank { displayLabel(node) }.take(80),
             )
         }
     }
 
-    fun serialize(nodes: List<UiNode>): String = nodes.joinToString("\n") { node ->
+    fun serialize(nodes: List<UiNode>): String = nodes.take(DEFAULT_MAX_NODES).joinToString("\n") { node ->
         val flags = buildList {
             if (node.clickable) add("clickable")
             if (node.editable) add("editable")
@@ -87,16 +103,18 @@ object UiTreeCompactor {
             .map { collapse(it) }
             .filter { it.isNotBlank() }
             .distinctBy { it.lowercase() }
-            .joinToString(" ")
-            .take(80)
-        if (inherited.isBlank()) return node.copy(children = children)
-        return node.copy(children = children, text = inherited)
+        return node.copy(
+            children = children,
+            text = inherited.joinToString(" ").take(80),
+            primaryLabel = inherited.firstOrNull().orEmpty(),
+        )
     }
 
     private fun collectText(nodes: List<RawNode>): List<String> {
         val out = ArrayList<String>()
         fun walk(node: RawNode) {
-            when {
+            if (node.clickable || node.editable) return
+            if (node.visible) when {
                 node.text.isNotBlank() -> out += node.text.trim()
                 node.contentDescription.isNotBlank() -> out += node.contentDescription.trim()
             }

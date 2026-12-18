@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
@@ -32,8 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-object OverlayPill {
-    private const val TAG = "Skyfall"
+internal class OverlayPill {
     private var scope: CoroutineScope? = null
     private var windowManager: WindowManager? = null
     private var root: LinearLayout? = null
@@ -59,7 +59,10 @@ object OverlayPill {
         val screenW = service.resources.displayMetrics.widthPixels
         val screenH = service.resources.displayMetrics.heightPixels
         val edge = px(48)
-        val status = statusBarHeight(service).coerceAtLeast(px(24))
+        val status = runCatching {
+            val mask = WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()
+            manager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(mask).top
+        }.getOrDefault(0).coerceAtLeast(px(24))
         val colors = colors(service)
         edgePx = edge
         minY = status
@@ -159,19 +162,21 @@ object OverlayPill {
                 edge,
             )
             y = PillLayout.clampY(
-                if (savedY == SkyfallPrefs.UNSET) status + px(8) else savedY,
+                if (savedY == SkyfallPrefs.UNSET) screenH / 3 else savedY,
                 px(44),
                 screenH,
                 status,
                 edge,
             )
         }
-        dragArea.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
-        transcript.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
+        for (area in listOf(dragArea, transcript)) {
+            area.setOnClickListener { runtime.onAccessibilityButton() }
+            area.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
+        }
         try {
             manager.addView(pill, params)
         } catch (error: WindowManager.BadTokenException) {
-            Log.w(TAG, "status pill token not ready", error)
+            Log.w("Skyfall", "status pill token not ready", error)
             return false
         }
         windowManager = manager
@@ -189,6 +194,8 @@ object OverlayPill {
         }
         return true
     }
+
+    fun canCancel(): Boolean = stopButton?.let { it.isAttachedToWindow && it.isShown } == true
 
     fun detach() {
         sizeAnim?.cancel()
@@ -223,7 +230,7 @@ object OverlayPill {
         var startX = 0
         var startY = 0
         var dragging = false
-        return View.OnTouchListener { _, event ->
+        return View.OnTouchListener { area, event ->
             val screenW = service.resources.displayMetrics.widthPixels
             val screenH = service.resources.displayMetrics.heightPixels
             when (event.actionMasked) {
@@ -256,7 +263,7 @@ object OverlayPill {
                         runtime.prefs.pillX = params.x
                         runtime.prefs.pillY = params.y
                     } else {
-                        runtime.onAccessibilityButton()
+                        area.performClick()
                     }
                     true
                 }
@@ -381,11 +388,6 @@ object OverlayPill {
                 line = Color.parseColor("#E4D9CC"),
             )
         }
-    }
-
-    private fun statusBarHeight(service: SkyfallAccessibilityService): Int {
-        val id = service.resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) service.resources.getDimensionPixelSize(id) else 0
     }
 
     private data class PillColors(val bg: Int, val ink: Int, val muted: Int, val accent: Int, val line: Int)

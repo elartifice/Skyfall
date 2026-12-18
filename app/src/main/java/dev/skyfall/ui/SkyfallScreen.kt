@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -58,6 +59,7 @@ fun SkyfallScreen() {
     val transfer by runtime.modelTransfer.collectAsState()
     val runs by runtime.runs.collectAsState()
     val selfTest by runtime.selfTest.collectAsState()
+    val comparisons by runtime.comparisons.collectAsState()
     val busy by runtime.busy.collectAsState()
     val note by runtime.note.collectAsState()
     val listening by runtime.listening.collectAsState()
@@ -114,7 +116,7 @@ fun SkyfallScreen() {
     }
 
     val background = MaterialTheme.colorScheme.background
-    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(background)) {
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(background).safeDrawingPadding()) {
         when (place) {
             PLACE_ONBOARDING -> OnboardingScreen(
                 step = onboardStep,
@@ -164,6 +166,8 @@ fun SkyfallScreen() {
                 onRun = { runtime.runUtterance(it.utterance, it.id) },
                 onRunAll = { runtime.runBenchmark() },
                 onSelfTest = { runtime.runSelfTest() },
+                comparisons = comparisons,
+                onCompare = { runtime.compareSelectors() },
                 onExport = { runtime.exportLog() },
             )
             else -> ChatScreen(

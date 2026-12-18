@@ -60,7 +60,7 @@ class PresentationTest {
     @Test
     fun pillHidesTheIdleBackendAndTheListenHint() {
         assertEquals("ready", PillChrome.chipKey("Idle"))
-        assertEquals("working", PillChrome.chipKey("Gemma 4 E2B"))
+        assertEquals("working", PillChrome.chipKey("Selecting"))
         assertFalse(PillChrome.showSubtitle("Idle", "CPU", "hint"))
         assertFalse(PillChrome.showSubtitle("Listening", "hint", "hint"))
         assertTrue(PillChrome.showSubtitle("Fast path", "openApp(Clock)", "hint"))

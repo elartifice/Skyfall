@@ -1,28 +1,22 @@
 # Skyfall
 
-Skydive, but open source, and for your phone. Experiment #1 asks a narrow question: can a small Kotlin app on a Pixel 8 Pro run five real voice commands by trying a deterministic accessibility fast path first, then on-device Gemma 4 E2B, then an optional vision model?
+Skyfall operates Android apps by voice or text. The experiment asks whether a small on-device model and the accessibility tree can make everyday phone tasks feel fast on a Pixel 8 Pro. [REVIEW.md](REVIEW.md) covers the design, replay results and the remaining device tests. [SPEC.md](SPEC.md) records the original experiment.
 
-The pass/kill bar is in [SPEC.md](SPEC.md).
+## Try it
+
+- “Open the clock and go to world clock”
+- “Open Marc’s chat in WhatsApp and type how are you” with Marc visible in the chat list
+- “Write a post on X saying how amazing Skyfall is”
+
+These are English commands. The last two leave drafts. Speak “send message” or “click send” separately to send a message. The rest of a typing or post command belongs to the text. A separate five-second Cancel window precedes each write. Watch the preview and use Cancel if the name or text is wrong. Use a test chat for demos.
 
 ## Architecture
 
-```
-utterance
-  -> split on "and then" / "then" / "and tap|open|scroll|..."
-  -> each clause
-       obvious?  fast-path   tap / scroll / type / back / openApp
-       pixels?    vlm-fallback   only if you saved an API key
-       else       gemma-4-e2b    one tool call, thinking off
-write action (type, or a tap labeled Send / Delete / Pay / Confirm / Submit)
-  -> 5 second countdown on the status pill
-  -> Cancel does nothing
-```
+1. Resolve the next action against the foreground app and visible controls. Reobserve after navigation. Stop on an ambiguous recipient, missing editor or changed screen during confirmation.
+2. Answer general screen descriptions with up to eight visible accessibility labels. Configured cloud vision can answer visual questions or read an empty tree.
+3. For an unresolved navigation request, give an on-device selector a small numbered list of controls and allowed actions. Recheck its choice on a fresh tree. Only the app can execute actions.
 
-Tool arguments stay at one or two: `tap(nodeId)`, `scroll(direction)`, `type(nodeId, text)`, `back()`, `openApp(name)`, `answer(text)`.
-
-`AgentModelBackend` is the seam for another runtime (Hexagon, Tensor G5). The fast path, safeguard, and benchmark do not know about LiteRT.
-
-The model is not in the APK. CPU is the default: Mali-G715 on Tensor G3 has corrupted digits and punctuation in LiteRT-LM JSON. Thinking is off. Context is capped at 2048 tokens so the 2.5 GB weights fit a 12 GB phone.
+`ActionSelector` is the model interface. The live baseline uses Gemma 4 E2B through LiteRT-LM with thinking off, a 2048-token context and constrained JSON. CPU is the default. Live GPU routing requires five successful JSON probes after loading the engine. Model weights stay outside the APK.
 
 ## Build
 
@@ -47,7 +41,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 A debug APK is signed with the machine that built it, so a later build from another machine will not install over it. Release builds share one key. See [Updates](#updates).
 
-The first launch is a short setup: turn on accessibility, allow the microphone, and download the model. Skip lands in the chat. Enable the service from **Settings** with **Turn on Skyfall**, then allow **Skyfall** in Accessibility settings. The status pill appears at the top of the screen.
+The first launch is a short setup: turn on accessibility, allow the microphone, and download the model. Skip lands in the chat. Enable the service from **Settings** with **Turn on Skyfall**, then allow **Skyfall** in Accessibility settings. The status pill starts about a third of the way down the screen. Drag it to reposition it.
 
 ### Download Gemma 4 E2B
 
@@ -104,9 +98,9 @@ Open **Settings**, then **Advanced**. Run all five, in order, with the phone unl
 | 2 | Scroll down and then scroll up | fast path, each step under 2s |
 | 3 | Open Clock and tap Alarm | fast path, each step under 2s |
 | 4 | Go back | fast path, under 2s |
-| 5 | What is on this screen? | non-empty answer from Gemma, or from the vision model if the tree is empty and a key is set |
+| 5 | What is on this screen? | quotes visible labels, with the result checked against the screen. Cloud answers require manual review |
 
-The log line for each step is `path`, `ttft`, `total ms`, and pass/fail. Paths are `fast-path`, `gemma-4-e2b`, and `vlm-fallback`. **Copy JSON** writes `benchmark/last-run.json` under the app's external files dir and copies the same text.
+The log line for each step is `path`, `ttft`, `total ms`, and pass/fail. Paths are `fast-path`, `gemma-4-e2b`, and `vlm-fallback`. **Copy JSON** writes `benchmark/last-run.json` under the app's external files dir and copies the same text. Ad hoc commands are excluded. Review results before sharing because a screen description can include private labels.
 
 Voice uses the platform `SpeechRecognizer` (no extra speech binary). The text field is there for the same commands without talking.
 
@@ -114,9 +108,13 @@ Voice uses the platform `SpeechRecognizer` (no extra speech binary). The text fi
 
 In **Settings → Advanced**, run **JSON self-test** on CPU. Switch to GPU in **Settings** (the engine reloads) and run it again. Each of the five prompts must come back as valid tool JSON. If GPU fails validity or mangles digits, stay on CPU.
 
+### Compare models
+
+In **Settings → Advanced**, use **Compare models** for ten synthetic decisions per available selector on the selected backend. The test bypasses command rules and never touches other apps. It compares Gemma with a separate optional `models/andy-select-v2-2b.litertlm` conversion. A GGUF is a different file format. See [the review](REVIEW.md#model-comparison) for the GGUF probe and how to interpret the results.
+
 ## Vision fallback
 
-In **Settings**, pick Gemini or an OpenAI-compatible endpoint, paste a key, and optionally set the model and base URL. The key is stored in app preferences and is not logged. Vision runs only when the accessibility tree is too thin to answer, or the question is about color, a photo, or an image. Screenshot calls use the accessibility service.
+In **Settings**, pick Gemini or an OpenAI-compatible endpoint, paste a key, and optionally set the model and base URL. The key is stored in app preferences and is not logged. A configured provider receives a screenshot, the question and a bounded tree for visual questions or an empty screen description. Screenshot calls use the accessibility service. Leave the key blank for local operation.
 
 ## What this repo checks without a phone
 
@@ -124,21 +122,21 @@ In **Settings**, pick Gemini or an OpenAI-compatible endpoint, paste a key, and 
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-Unit tests cover UI-tree compaction, fast-path routing (including the five commands, without calling a model), the tool-call JSON parser, the write-action detector, the benchmark judge, speech-recognizer error text, the status-pill position (so it stays off the back-gesture edges), and the release version check (versionCode comparison and GitHub release JSON). Loading Gemma and measuring the 2 second bar happens on the Pixel.
+Unit tests cover UI-tree compaction, fast-path routing (including synthetic Clock, WhatsApp and X replays), the tool-call JSON parser, the write-action detector, the benchmark judge, speech-recognizer error text, the status-pill position (so it stays off the back-gesture edges), and the release version check (versionCode comparison and GitHub release JSON). Loading Gemma and measuring the 2 second bar happens on the Pixel.
 
 ## Accessibility button and continuous voice
 
-Tap the status pill, or the system accessibility button, to start listening from any app. Tap either one again to stop. The button keeps listening after each command until you say stop or para, tap Stop, or stay quiet for about 30 seconds. While you speak, the pill shows the recognizer's partial text under the state chip and grows with it, up to three lines and about 80% of the screen, still clear of the side edges. The final text stays for about two seconds while the command runs, then the pill shrinks back to the chip. The same text appears in the chat composer. Drag the pill to move it. × hides it until the accessibility button is pressed again. The service label is Skyfall. The pill sits below the status bar, clear of the left and right screen edges, and does not take key focus, so the back gesture still goes to the app behind it.
+Tap the status pill, or the system accessibility button, to start listening from any app. Tap either one again to stop. The button keeps listening after each command until you say stop or para, tap Stop, or stay quiet for about 30 seconds. While you speak, the pill shows the recognizer's partial text under the state chip and grows with it, up to three lines and about 80% of the screen, still clear of the side edges. The final text stays for about two seconds while the command runs, then the pill shrinks back to the chip. The same text appears in the chat composer. Drag the pill to move it. × hides it until the accessibility button is pressed again. The service label is Skyfall. The non-focusable pill stays clear of the back-gesture edges. Keep it visible to allow writes.
 
-On a Pixel: Settings → Accessibility → Skyfall, and turn the shortcut on as **Accessibility button**. After this update, turn Skyfall off and on once so the service label is read. The button is the person-shaped icon at the bottom of the screen. The same shortcut screen can use **Hold volume keys** or the accessibility gesture instead. Allow the microphone when Skyfall asks. Android 14 and 15 only let a background app open the mic after a microphone foreground service is started while Skyfall itself is on screen, so the first listen from another app may bring Skyfall forward for a moment, start that service, and return. That service does not record audio itself. Speech uses the on-device recognizer when it returns words, and otherwise the default recognizer. Errors show on the pill in plain words.
+On a Pixel: Settings → Accessibility → Skyfall, and turn the shortcut on as **Accessibility button**. After this update, turn Skyfall off and on once so the service label is read. The button is the person-shaped icon at the bottom of the screen. The same shortcut screen can use **Hold volume keys** or the accessibility gesture instead. Allow the microphone when Skyfall asks. With permission granted, a short-lived translucent activity starts the microphone foreground service from the shortcut. Granting permission still opens Skyfall. That service does not record audio itself. Speech uses the on-device recognizer when it returns words, and otherwise the default recognizer. The default recognizer may use the network. While a voice write is pending, Skyfall listens only for cancellation. Use the Cancel button if speech is unreliable.
 
-"Open Bluetooth settings" (and the same shape for Wi-Fi, network, display, sound, battery, and location) opens that Settings screen directly. If a fast-path action fails, that step is handed to Gemma.
+"Open Bluetooth settings" (and the same shape for Wi-Fi, network, display, sound, battery, and location) opens that Settings screen directly. An unresolved launch can fall through to local navigation. Failed writes are never retried by a model.
 
 ## Updates
 
 GitHub Actions (push to `main`, or **Run workflow**) runs the unit tests, signs a release APK, and publishes a GitHub Release. The tag is the versionCode. The workflow checks out full history and sets `SKYFALL_VERSION_CODE` from `git rev-list --count HEAD`, so the number is the commit count of the built commit and is the same on a local build of that commit. A build on a feature branch uses the `origin/main` count plus one, which matches the squash-merge commit on main. `SKYFALL_VERSION_NAME` defaults to `0.1.<versionCode>`.
 
-Signing uses three repository secrets. The alias inside the keystore is `skyfall`. Without the secrets, a local release build is signed with the debug key. Do not commit the keystore or the passwords.
+Signing uses three repository secrets. The alias inside the keystore is `skyfall`. Without the secrets, a local release build stays unsigned. Do not commit the keystore or the passwords.
 
 - `SKYFALL_KEYSTORE_BASE64`
 - `SKYFALL_KEYSTORE_PASSWORD`

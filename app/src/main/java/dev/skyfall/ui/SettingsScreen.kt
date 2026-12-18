@@ -36,6 +36,7 @@ import dev.skyfall.R
 import dev.skyfall.core.CommandRun
 import dev.skyfall.core.EvalCommand
 import dev.skyfall.core.SelfTestResult
+import dev.skyfall.core.SelectionRun
 import dev.skyfall.core.StandardEval
 import dev.skyfall.model.ModelStatus
 import dev.skyfall.model.ModelTransfer
@@ -82,6 +83,8 @@ fun SettingsScreen(
     onSelfTest: () -> Unit,
     onExport: () -> Unit,
     modifier: Modifier = Modifier,
+    comparisons: List<SelectionRun> = emptyList(),
+    onCompare: () -> Unit = {},
 ) {
     val backCd = stringResource(R.string.cd_back)
     Column(
@@ -188,8 +191,18 @@ fun SettingsScreen(
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Text(stringResource(R.string.compare_note), style = MaterialTheme.typography.bodySmall)
+            Button(onClick = onCompare, enabled = !busy, shape = RoundedCornerShape(14.dp)) {
+                Text(stringResource(R.string.compare_models))
+            }
+            comparisons.forEach { result ->
+                val score = result.unavailable ?: "${result.correctInBudget}/10 · ≤3s · ${passLabel(result.meetsTarget)}"
+                Text("${result.model} · ${result.backend} · $score", style = MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Text(stringResource(R.string.log), style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = onExport, enabled = runs.isNotEmpty() || selfTest.isNotEmpty(), shape = RoundedCornerShape(14.dp)) {
+            val canExport = runs.any { it.id != "adhoc" } || selfTest.isNotEmpty() || comparisons.isNotEmpty()
+            OutlinedButton(onClick = onExport, enabled = canExport, shape = RoundedCornerShape(14.dp)) {
                 Text(stringResource(R.string.copy_json))
             }
             if (note.isNotBlank()) {

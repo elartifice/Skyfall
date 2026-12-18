@@ -15,7 +15,7 @@ private data class ReleaseSigning(
 
 private fun envText(name: String): String = System.getenv(name)?.trim().orEmpty()
 
-// CI passes the keystore as base64. Absent locally, release builds use the debug key.
+// CI passes the keystore as base64. Local builds without it must stay unsigned.
 private val releaseSigning: ReleaseSigning? = run {
     val encoded = envText("SKYFALL_KEYSTORE_BASE64")
     val storePassword = envText("SKYFALL_KEYSTORE_PASSWORD")
@@ -98,11 +98,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (releaseSigning != null) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -118,6 +114,14 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            val probe = providers.gradleProperty("ggufProbe").orNull
+            if (probe == null) {
+                it.filter.excludeTestsMatching("dev.skyfall.bench.GgufProbe")
+            } else {
+                require(probe in setOf("andy", "owl", "sico"))
+                it.systemProperty("ggufProbe", probe)
+                it.outputs.upToDateWhen { false }
+            }
             if (providers.gradleProperty("uiShots").orNull != "true") {
                 it.filter.excludeTestsMatching("dev.skyfall.ui.UiShots")
             }
