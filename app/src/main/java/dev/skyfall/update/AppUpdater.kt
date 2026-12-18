@@ -31,7 +31,7 @@ sealed class UpdateState {
 
 /**
  * Checks GitHub Releases and installs a newer APK from the app cache.
- * Nothing here reads or writes getExternalFilesDir(), where the Gemma model lives.
+ * Nothing here reads or writes getExternalFilesDir(), where the Andy-Select file lives.
  */
 class AppUpdater(context: Context) {
     private val app = context.applicationContext

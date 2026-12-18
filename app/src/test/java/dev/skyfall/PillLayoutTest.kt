@@ -49,6 +49,9 @@ class PillLayoutTest {
         assertEquals(48, PillLayout.clampX(0, 220, 1080, 48))
         assertEquals(1080 - 48 - 220, PillLayout.clampX(2000, 220, 1080, 48))
         assertEquals(80, PillLayout.clampY(0, 48, 2400, minY = 80, bottomInsetPx = 48))
+        val rest = PillLayout.restingY(2400, 48, minY = 80, bottomInsetPx = 48)
+        assertTrue(rest > 2400 / 2)
+        assertTrue(rest < 2400 - 48 - 48)
         assertEquals(2400 - 48 - 48, PillLayout.clampY(9000, 48, 2400, minY = 80, bottomInsetPx = 48))
     }
 }

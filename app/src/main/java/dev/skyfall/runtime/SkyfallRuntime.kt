@@ -20,9 +20,9 @@ import dev.skyfall.core.AgentAction
 import dev.skyfall.core.CommandRun
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
-import dev.skyfall.core.JsonSelfTest
 import dev.skyfall.core.LogExport
-import dev.skyfall.core.RouterPrompt
+import dev.skyfall.core.RoutingConfig
+import dev.skyfall.core.ScreenSnap
 import dev.skyfall.core.StandardEval
 import dev.skyfall.core.StepLog
 import dev.skyfall.core.TranscriptHold
@@ -31,13 +31,14 @@ import dev.skyfall.core.UiNode
 import dev.skyfall.core.VisionAnswer
 import dev.skyfall.core.VisionFallback
 import dev.skyfall.model.HttpVisionFallback
-import dev.skyfall.model.LiteRtLmBackend
+import dev.skyfall.model.AndyBackend
 import dev.skyfall.model.ModelDownloader
 import dev.skyfall.model.ModelStatus
 import dev.skyfall.R
 import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
 import dev.skyfall.ui.MainActivity
+import dev.skyfall.ui.MicTrampolineActivity
 import dev.skyfall.voice.ListeningService
 import dev.skyfall.voice.SkyfallVoice
 import java.io.File
@@ -51,8 +52,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-
 data class OverlayUi(
     val visible: Boolean = false,
     val title: String = "Idle",
@@ -68,7 +67,7 @@ data class OverlayUi(
 class SkyfallRuntime(context: Context) {
     private val app = context.applicationContext
     val prefs = SkyfallPrefs(app)
-    val backend = LiteRtLmBackend(app, prefs)
+    val backend = AndyBackend(app)
     val modelStatus: StateFlow<ModelStatus> = backend.status
     private val httpVision = HttpVisionFallback(prefs)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -86,9 +85,6 @@ class SkyfallRuntime(context: Context) {
 
     private val _runs = MutableStateFlow<List<CommandRun>>(emptyList())
     val runs: StateFlow<List<CommandRun>> = _runs
-
-    private val _selfTest = MutableStateFlow<List<dev.skyfall.core.SelfTestResult>>(emptyList())
-    val selfTest: StateFlow<List<dev.skyfall.core.SelfTestResult>> = _selfTest
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
@@ -121,6 +117,7 @@ class SkyfallRuntime(context: Context) {
     private var pendingReturn = false
     private var voiceCommand = false
     private var armActivity: Activity? = null
+    private var trampoline: Activity? = null
     private var pillDismissed = false
 
     private val voice = SkyfallVoice(
@@ -138,7 +135,8 @@ class SkyfallRuntime(context: Context) {
             runUtterance(text, fromVoice = true)
         },
         onIdle = {
-            releaseMic()
+            // Keep the microphone service. Stopping it makes the next accessibility
+            // button tap bring an activity forward, which flashes the whole screen.
             showIdle()
         },
         onMicDenied = { noteMic() },
@@ -155,6 +153,7 @@ class SkyfallRuntime(context: Context) {
         vision = DeviceVision(),
         signals = Signals(),
         settle = true,
+        maxModelSteps = RoutingConfig.MAX_MODEL_STEPS,
     )
 
     fun start() {
@@ -175,6 +174,7 @@ class SkyfallRuntime(context: Context) {
         if (service === connected) service = null
         pillDismissed = false
         _overlay.value = OverlayUi(visible = false)
+        forceReleaseMic()
     }
 
     fun accessibilityEnabled(): Boolean {
@@ -190,12 +190,6 @@ class SkyfallRuntime(context: Context) {
         app.startActivity(
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
-    }
-
-    fun setGpu(enabled: Boolean) {
-        if (prefs.useGpu == enabled) return
-        prefs.useGpu = enabled
-        scope.launch(Dispatchers.IO) { backend.reload() }
     }
 
     fun requestStop() {
@@ -261,16 +255,9 @@ class SkyfallRuntime(context: Context) {
             if (!resumed) launchSelf()
             return
         }
-        if (!micHeld && !resumed) {
+        if (!micHeld) {
             pendingCommand = true
-            pendingReturn = true
-            launchSelf()
-            return
-        }
-        if (!micHeld && !holdMic()) {
-            pendingCommand = true
-            pendingReturn = !resumed
-            launchSelf()
+            launchTrampoline()
             return
         }
         voice.startCommand()
@@ -278,6 +265,7 @@ class SkyfallRuntime(context: Context) {
 
     fun onActivityResume(activity: Activity) {
         resumed = true
+        if (micGranted()) holdMic()
         if (!pendingCommand || !micGranted()) return
         armActivity = activity
         if (micHeld) {
@@ -287,10 +275,27 @@ class SkyfallRuntime(context: Context) {
         holdMic()
     }
 
+    fun onTrampolineResume(activity: Activity) {
+        trampoline = activity
+        resumed = true
+        if (!micGranted()) {
+            finishTrampoline()
+            launchSelf()
+            return
+        }
+        if (micHeld) {
+            if (pendingCommand) finishArm()
+            finishTrampoline()
+            return
+        }
+        if (!holdMic()) finishTrampoline()
+    }
+
     /** ListeningService calls this after startForeground, while the activity is still visible. */
     fun onMicServiceReady() {
         micHeld = true
         micRequested = true
+        finishTrampoline()
         if (pendingCommand) finishArm()
     }
 
@@ -341,43 +346,8 @@ class SkyfallRuntime(context: Context) {
         }
     }
 
-    fun runBenchmark() {
-        if (_busy.value) return
-        scope.launch {
-            for (command in StandardEval.commands) {
-                if (stop.get()) break
-                runAndWait(command.utterance, command.id)
-            }
-        }
-    }
-
-    fun runSelfTest() {
-        if (_busy.value) return
-        scope.launch {
-            _busy.value = true
-            stop.set(false)
-            val backendName = if (prefs.useGpu) "GPU" else "CPU"
-            val results = ArrayList<dev.skyfall.core.SelfTestResult>()
-            try {
-                for ((index, probe) in JsonSelfTest.probes.withIndex()) {
-                    if (stop.get()) break
-                    showOverlay("JSON self-test", "${index + 1}/${JsonSelfTest.probes.size} · $backendName", busy = true)
-                    val response = withContext(Dispatchers.IO) {
-                        backend.complete(RouterPrompt.system, probe.prompt)
-                    }
-                    results += JsonSelfTest.grade(probe, response, backendName)
-                    _selfTest.value = results.toList()
-                }
-            } finally {
-                _busy.value = false
-                stop.set(false)
-                showIdle()
-            }
-        }
-    }
-
     fun exportLog(): String {
-        val json = LogExport.toJson(_runs.value.asReversed(), _selfTest.value, if (prefs.useGpu) "GPU" else "CPU")
+        val json = LogExport.toJson(_runs.value.asReversed(), emptyList(), "CPU")
         val file = File(app.getExternalFilesDir(null) ?: app.filesDir, "benchmark/last-run.json")
         file.parentFile?.mkdirs()
         file.writeText(json)
@@ -387,24 +357,9 @@ class SkyfallRuntime(context: Context) {
         return json
     }
 
-    private suspend fun runAndWait(utterance: String, evalId: String) {
-        _busy.value = true
-        stop.set(false)
-        try {
-            val steps = if (service == null) listOf(unavailable(utterance)) else agent.run(utterance)
-            _runs.value = listOf(
-                CommandRun(evalId, utterance, steps, StandardEval.judge(evalId, steps), System.currentTimeMillis()),
-            ) + _runs.value
-        } finally {
-            _busy.value = false
-            showIdle()
-        }
-        delay(400)
-    }
-
     private fun showIdle() {
         if (voice.active || _listening.value) return
-        showOverlay("Idle", if (prefs.useGpu) "GPU" else "CPU")
+        showOverlay("Idle", "CPU")
     }
 
     private fun onRecognizer(active: Boolean, text: String) {
@@ -506,15 +461,41 @@ class SkyfallRuntime(context: Context) {
         if (!pendingCommand) return
         pendingCommand = false
         voice.startCommand()
-        if (pendingReturn) {
+        if (pendingReturn && trampoline == null) {
             pendingReturn = false
             armActivity?.moveTaskToBack(true)
         }
+        pendingReturn = false
+    }
+
+    private fun finishTrampoline() {
+        val activity = trampoline ?: return
+        trampoline = null
+        activity.finish()
+        activity.overridePendingTransition(0, 0)
+    }
+
+    private fun launchTrampoline() {
+        val options = android.app.ActivityOptions.makeCustomAnimation(app, 0, 0)
+        app.startActivity(
+            Intent(app, MicTrampolineActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
+            ),
+            options.toBundle(),
+        )
     }
 
     private fun releaseMic() {
         if (voice.active || voiceCommand) return
         if (!micHeld && !micRequested) return
+        micHeld = false
+        micRequested = false
+        runCatching { ListeningService.stop(app) }
+    }
+
+    private fun forceReleaseMic() {
         micHeld = false
         micRequested = false
         runCatching { ListeningService.stop(app) }
@@ -548,6 +529,8 @@ class SkyfallRuntime(context: Context) {
 
     private inner class DeviceBridge : DevicePort {
         override fun captureTree(): List<UiNode> = service?.captureTree().orEmpty()
+
+        override fun captureScreen(): ScreenSnap = service?.captureScreen() ?: ScreenSnap(emptyList())
 
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult {
             val current = service ?: return ExecResult(false, "Turn on the Skyfall accessibility service")

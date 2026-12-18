@@ -6,7 +6,10 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -58,7 +61,6 @@ fun SkyfallScreen() {
     val status by runtime.modelStatus.collectAsState()
     val transfer by runtime.modelTransfer.collectAsState()
     val runs by runtime.runs.collectAsState()
-    val selfTest by runtime.selfTest.collectAsState()
     val busy by runtime.busy.collectAsState()
     val note by runtime.note.collectAsState()
     val listening by runtime.listening.collectAsState()
@@ -118,7 +120,12 @@ fun SkyfallScreen() {
     }
 
     val background = MaterialTheme.colorScheme.background
-    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(background)) {
+    androidx.compose.foundation.layout.Box(
+        Modifier
+            .fillMaxSize()
+            .background(background)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
         when (place) {
             PLACE_ONBOARDING -> OnboardingScreen(
                 step = onboardStep,
@@ -140,7 +147,6 @@ fun SkyfallScreen() {
                 accessOn = accessOn,
                 status = status,
                 transfer = transfer,
-                useGpu = runtime.prefs.useGpu,
                 vision = VisionDraft(
                     provider = runtime.prefs.vlmProvider,
                     apiKey = runtime.prefs.vlmApiKey,
@@ -150,11 +156,9 @@ fun SkyfallScreen() {
                 update = updateDraft(updateState, updater.installedLabel()),
                 busy = busy,
                 runs = runs,
-                selfTest = selfTest,
                 note = note,
                 onBack = { place = PLACE_CHAT },
                 onAccess = { runtime.openAccessibilitySettings() },
-                onGpu = { runtime.setGpu(it) },
                 onDownload = { runtime.downloadModel() },
                 onImport = { importModel.launch(arrayOf("*/*")) },
                 onVision = { draft ->
@@ -165,9 +169,6 @@ fun SkyfallScreen() {
                 },
                 onCheckUpdate = { updater.checkFromButton() },
                 onStartUpdate = { updater.startUpdate() },
-                onRun = { runtime.runUtterance(it.utterance, it.id) },
-                onRunAll = { runtime.runBenchmark() },
-                onSelfTest = { runtime.runSelfTest() },
                 onExport = { runtime.exportLog() },
             )
             else -> ChatScreen(

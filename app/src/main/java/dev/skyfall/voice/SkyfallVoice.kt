@@ -10,6 +10,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import dev.skyfall.core.ListenNext
 import dev.skyfall.core.SpeechErrors
 import dev.skyfall.core.VoiceLoop
 import java.util.Locale
@@ -45,6 +46,7 @@ class SkyfallVoice(
     private var gotWords = false
     private var lastRmsLogMs = 0L
     private var lastLevelMs = 0L
+    private var acceptingErrors = false
 
     val active: Boolean get() = mode != Mode.IDLE
 
@@ -95,7 +97,12 @@ class SkyfallVoice(
         releaseRecognizer()
         val session = createRecognizer(forceDefault)
         if (session == null) {
-            goIdle(SpeechErrors.plain(SpeechErrors.CLIENT))
+            if (mode == Mode.COMMAND) {
+                onNotice(SpeechErrors.plain(SpeechErrors.CLIENT))
+                main.postDelayed({ if (mode == Mode.COMMAND) listen(forceDefault = true) }, RETRY_MS)
+            } else {
+                goIdle(SpeechErrors.plain(SpeechErrors.CLIENT))
+            }
             return
         }
         recognizer = session
@@ -114,11 +121,15 @@ class SkyfallVoice(
             Log.w(TAG, "startListening failed onDevice=$onDevice", started.exceptionOrNull())
             if (onDevice && !fellBack) {
                 fallBack("On-device speech did not start.")
+            } else if (mode == Mode.COMMAND) {
+                onNotice("The speech recognizer did not start.")
+                main.postDelayed({ if (mode == Mode.COMMAND) listen(forceDefault = fellBack) }, RETRY_MS)
             } else {
                 goIdle("The speech recognizer did not start.")
             }
             return
         }
+        acceptingErrors = true
         Log.i(TAG, "startListening onDevice=$onDevice locale=$tag")
         if (onDevice) scheduleSilentFallback()
     }
@@ -216,6 +227,43 @@ class SkyfallVoice(
         val plain = SpeechErrors.plain(error)
         Log.w(TAG, "onError code=$error onDevice=$onDevice fellBack=$fellBack $plain")
         cancelFallback()
+        if (mode == Mode.COMMAND) {
+            if (acceptingErrors && onDevice && !fellBack &&
+                error != SpeechErrors.INSUFFICIENT_PERMISSIONS &&
+                SpeechErrors.retryWithDefault(error)
+            ) {
+                fallBack(plain)
+                return
+            }
+            val decision = VoiceLoop.onRecognizerError(
+                error,
+                acceptingErrors,
+                silenceSince,
+                System.currentTimeMillis(),
+            )
+            silenceSince = decision.silenceSince
+            when (decision.next) {
+                ListenNext.IGNORE -> return
+                ListenNext.STOP -> {
+                    if (error == SpeechErrors.INSUFFICIENT_PERMISSIONS) {
+                        mode = Mode.IDLE
+                        release()
+                        onListening(false, "")
+                        onMicDenied()
+                        onNotice(decision.notice ?: plain)
+                        onIdle()
+                    } else {
+                        goIdle(decision.notice)
+                    }
+                }
+                ListenNext.RETRY -> {
+                    decision.notice?.let(onNotice)
+                    onListening(true, "")
+                    main.postDelayed({ if (mode == Mode.COMMAND) listen(forceDefault = fellBack) }, RETRY_MS)
+                }
+            }
+            return
+        }
         if (error == SpeechErrors.INSUFFICIENT_PERMISSIONS) {
             mode = Mode.IDLE
             release()
@@ -227,17 +275,6 @@ class SkyfallVoice(
         }
         if (onDevice && !fellBack && SpeechErrors.retryWithDefault(error)) {
             fallBack(plain)
-            return
-        }
-        if (mode == Mode.COMMAND && VoiceLoop.isSilence(error)) {
-            val now = System.currentTimeMillis()
-            if (silenceSince == 0L) silenceSince = now
-            onNotice(plain)
-            if (VoiceLoop.silenceExceeded(silenceSince, now)) {
-                goIdle("Stopped after 30 seconds of silence.")
-                return
-            }
-            main.post { if (mode == Mode.COMMAND) listen(forceDefault = fellBack) }
             return
         }
         goIdle(plain)
@@ -292,6 +329,7 @@ class SkyfallVoice(
     }
 
     private fun releaseRecognizer() {
+        acceptingErrors = false
         val session = recognizer ?: return
         recognizer = null
         // Destroy after the callback returns. Destroying inside onError can crash the recognizer.
@@ -316,5 +354,6 @@ class SkyfallVoice(
         const val RMS_LOG_MS = 500L
         const val LEVEL_MS = 50L
         const val SILENT_FALLBACK_MS = 4_000L
+        const val RETRY_MS = 300L
     }
 }

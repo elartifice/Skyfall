@@ -45,7 +45,7 @@ object StandardEval {
         EvalCommand(
             id = "screen-qa",
             utterance = "What is on this screen?",
-            summary = "Gemma reads the tree, or the vision model answers if the tree is thin.",
+            summary = "Vision answers when a key is set and the tree is thin. Andy does not describe the screen.",
         ),
     )
 
@@ -70,7 +70,7 @@ object StandardEval {
             step.executed &&
                 step.tool == "answer" &&
                 step.args["text"].orEmpty().isNotBlank() &&
-                (step.path == Paths.GEMMA || step.path == Paths.VLM)
+                step.path == Paths.VLM
         }
         else -> false
     }
@@ -95,48 +95,3 @@ object StandardEval {
     private fun fastBack(step: StepLog): Boolean = withinBudget(step) && step.tool == "back"
 }
 
-object JsonSelfTest {
-    data class Probe(
-        val id: String,
-        val prompt: String,
-        val tool: String,
-        val args: Map<String, String>,
-    )
-
-    val probes: List<Probe> = listOf(
-        Probe("tap", "Call tap with nodeId 3 only.", "tap", mapOf("nodeId" to "3")),
-        Probe("scroll", "Call scroll with direction down only.", "scroll", mapOf("direction" to "down")),
-        Probe("type", "Call type with nodeId 2 and text hello only.", "type", mapOf("nodeId" to "2", "text" to "hello")),
-        Probe("open-app", "Call openApp with name Maps only.", "openApp", mapOf("name" to "Maps")),
-        Probe("answer", "Call answer with text pong only.", "answer", mapOf("text" to "pong")),
-    )
-
-    fun grade(probe: Probe, response: ModelResponse, backend: String): SelfTestResult {
-        val call = response.calls.firstOrNull()
-        val argsOk = call != null &&
-            call.name == probe.tool &&
-            call.arguments.keys == probe.args.keys &&
-            probe.args.all { (key, value) ->
-                val actual = call.arguments[key]
-                if (key == "direction") actual.equals(value, ignoreCase = true) else actual == value
-            }
-        val pass = response.error == null && response.jsonValid && argsOk
-        val detail = when {
-            response.error != null -> response.error
-            !response.jsonValid -> response.calls.firstOrNull()?.let { "schema" } ?: "invalid json"
-            !argsOk -> "expected ${probe.tool} ${probe.args}"
-            else -> "ok"
-        }
-        return SelfTestResult(
-            id = probe.id,
-            prompt = probe.prompt,
-            backend = backend,
-            jsonValid = response.jsonValid,
-            pass = pass,
-            ttftMs = response.ttftMs,
-            totalMs = response.totalMs,
-            raw = response.text,
-            detail = detail,
-        )
-    }
-}

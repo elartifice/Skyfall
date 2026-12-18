@@ -14,7 +14,6 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
@@ -129,8 +128,6 @@ object OverlayPill {
                 setColor(colors.bg)
                 setStroke(px(1), colors.line)
             }
-            elevation = px(8).toFloat()
-            outlineProvider = ViewOutlineProvider.BACKGROUND
             accessibilityPaneTitle = service.getString(R.string.app_name)
             addView(header)
             addView(transcript)
@@ -158,13 +155,11 @@ object OverlayPill {
                 screenW,
                 edge,
             )
-            y = PillLayout.clampY(
-                if (savedY == SkyfallPrefs.UNSET) status + px(8) else savedY,
-                px(44),
-                screenH,
-                status,
-                edge,
-            )
+            y = if (savedY == SkyfallPrefs.UNSET) {
+                PillLayout.restingY(screenH, px(44), status, edge)
+            } else {
+                PillLayout.clampY(savedY, px(44), screenH, status, edge)
+            }
         }
         dragArea.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
         transcript.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
@@ -340,10 +335,13 @@ object OverlayPill {
         val pill = root ?: return
         val params = layoutParams ?: return
         val clampedW = width.coerceAtMost(PillLayout.maxWidth(screenW, edgePx).coerceAtLeast(1))
+        val nextX = PillLayout.clampX(params.x, clampedW, screenW, edgePx)
+        val nextY = PillLayout.clampY(params.y, height, screenH, minY, edgePx)
+        if (params.width == clampedW && params.height == height && params.x == nextX && params.y == nextY) return
         params.width = clampedW
         params.height = height
-        params.x = PillLayout.clampX(params.x, clampedW, screenW, edgePx)
-        params.y = PillLayout.clampY(params.y, height, screenH, minY, edgePx)
+        params.x = nextX
+        params.y = nextY
         runCatching { windowManager?.updateViewLayout(pill, params) }
     }
 

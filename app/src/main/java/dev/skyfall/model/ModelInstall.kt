@@ -4,19 +4,20 @@ import dev.skyfall.core.RoutingConfig
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
 
 /**
- * Pure checks for putting `gemma-4-E2B-it.litertlm` where [ModelLocator] loads it.
+ * Pure checks for putting the Andy-Select GGUF where [ModelLocator] loads it.
  * DownloadManager and the document picker stay outside this object.
  */
 object ModelInstall {
     const val DOWNLOAD_URL =
-        "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
+        "https://huggingface.co/corbanyax/andy-select-v2-2b-GGUF/resolve/main/andy-select-v2-2b-Q4_K_M.gguf"
 
     /** Staging name so a partial download is not treated as the model. */
     const val STAGING_FILE_NAME = "${RoutingConfig.MODEL_FILE_NAME}.partial"
 
-    const val WIFI_NOTE = "2.5 GB, use Wi-Fi"
+    const val WIFI_NOTE = "1.3 GB, use Wi-Fi"
 
     const val BUFFER_BYTES = 256 * 1024
 
@@ -72,7 +73,23 @@ object ModelInstall {
     }
 
     fun rejectionMessage(bytes: Long): String =
-        "File is under 100 MB ($bytes bytes) and was not installed."
+        "File is under 1 GB ($bytes bytes) and was not installed."
+
+    fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(BUFFER_BYTES)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    fun checksumMatches(file: File, expected: String = RoutingConfig.MODEL_SHA256): Boolean =
+        file.isFile && sha256(file).equals(expected, ignoreCase = true)
 
     /**
      * Move [source] onto [destination] when it passes the size check.
