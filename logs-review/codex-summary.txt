@@ -1,0 +1,56 @@
+name: codex
+branch: review/codex-astra
+model: gpt-6.3-astra, model_reasoning_effort=max
+start: Fri Dec 18 19:09:15 CET 2026
+end: Fri Dec 18 19:38:47 CET 2026
+run_seconds: 1772
+cli exit line: EXIT_CODE=0
+current branch: review/codex-astra
+REVIEW.md present: yes
+=== gradle ./gradlew testDebugUnitTest assembleDebug ===
+gradle exit: 0
+BUILD SUCCESSFUL in 6s
+committed leftovers
+20f9c10 Commit remaining review changes (codex)
+ .gitignore                                         |   2 +
+ README.md                                          |  50 ++-
+ REVIEW.md                                          | 105 +++++++
+ SPEC.md                                            |   2 +
+ app/build.gradle.kts                               |  16 +-
+ app/src/main/AndroidManifest.xml                   |   7 +
+ .../main/java/dev/skyfall/access/OverlayPill.kt    |  30 +-
+ .../skyfall/access/SkyfallAccessibilityService.kt  | 137 ++++-----
+ .../main/java/dev/skyfall/agent/SkyfallAgent.kt    | 299 +++++++-----------
+ .../main/java/dev/skyfall/core/ActionSelector.kt   |  97 ++++++
+ app/src/main/java/dev/skyfall/core/AppRoutes.kt    | 108 +++++++
+ app/src/main/java/dev/skyfall/core/FastPath.kt     | 217 ++++++-------
+ app/src/main/java/dev/skyfall/core/LogExport.kt    |   8 +-
+ app/src/main/java/dev/skyfall/core/Models.kt       |  20 +-
+ app/src/main/java/dev/skyfall/core/RouterPrompt.kt |  13 +-
+ app/src/main/java/dev/skyfall/core/RoutingText.kt  |  30 --
+ .../java/dev/skyfall/core/SelectorBenchmark.kt     |  81 +++++
+ app/src/main/java/dev/skyfall/core/StandardEval.kt |  24 +-
+ app/src/main/java/dev/skyfall/core/StepPhrase.kt   |   2 +-
+ .../main/java/dev/skyfall/core/UiTreeCompactor.kt  |  38 ++-
+ app/src/main/java/dev/skyfall/core/VoiceLoop.kt    |  12 +
+ .../java/dev/skyfall/core/WriteActionSafeguard.kt  |   6 +-
+ .../main/java/dev/skyfall/model/LiteRtLmBackend.kt | 342 ++++++++-------------
+ .../java/dev/skyfall/runtime/SkyfallRuntime.kt     | 163 ++++++----
+ app/src/main/java/dev/skyfall/ui/ChatScreen.kt     |   4 +-
+ app/src/main/java/dev/skyfall/ui/SettingsScreen.kt |  15 +-
+ app/src/main/java/dev/skyfall/ui/SkyfallScreen.kt  |   6 +-
+ .../java/dev/skyfall/voice/ListeningService.kt     |   3 +-
+ .../main/java/dev/skyfall/voice/MicArmActivity.kt  |  26 ++
+ .../main/java/dev/skyfall/voice/SkyfallVoice.kt    | 107 +++++--
+ app/src/main/res/values-es/strings.xml             |   2 +
+ app/src/main/res/values/strings.xml                |   2 +
+ app/src/test/java/dev/skyfall/AgentRoutingTest.kt  |  89 ++----
+ app/src/test/java/dev/skyfall/PixelReplayTest.kt   | 225 ++++++++++++++
+ app/src/test/java/dev/skyfall/PresentationTest.kt  |   2 +-
+ app/src/test/java/dev/skyfall/SelectorTest.kt      | 118 +++++++
+ app/src/test/java/dev/skyfall/SpeechErrorsTest.kt  |  12 +
+ .../test/java/dev/skyfall/UiTreeCompactorTest.kt   |  16 +-
+ .../test/java/dev/skyfall/bench/GgufParserTest.kt  |  42 +++
+ app/src/test/java/dev/skyfall/bench/GgufProbe.kt   | 165 ++++++++++
+ tools/fetch-probe-model.sh                         |  41 +++
+ 41 files changed, 1832 insertions(+), 852 deletions(-)
