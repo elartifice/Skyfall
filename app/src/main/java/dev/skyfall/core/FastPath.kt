@@ -111,7 +111,7 @@ object FastPath {
             SettingsIntents.resolve(name)?.let { return AgentAction.OpenSettings(it) }
             if (name.isBlank() || connector.containsMatchIn(name)) return null
             val query = targetQuery(name)
-            val node = bestNode(query, nodes, editableOnly = false)
+            val node = bestNode(query, navigationTargets(nodes), editableOnly = false)
             val label = node?.let { norm(it.label) }.orEmpty()
             val exactWord = node != null && label == query && !query.contains(" ")
             // A tab or a list row is on this screen. An exact app name ("Settings", "X")
@@ -140,9 +140,14 @@ object FastPath {
         return name
     }
 
+    // A command in the composer or an earlier chat bubble may contain the app
+    // name verbatim. Neither is a launcher or a navigation control.
+    private fun navigationTargets(nodes: List<UiNode>) =
+        nodes.filterNot { it.editable || it.packageName == "dev.skyfall" }
+
     fun visibleTap(name: String, nodes: List<UiNode>): AgentAction.Tap? {
         val query = targetQuery(stripAppFluff(name))
-        val node = bestNode(query, nodes, editableOnly = false) ?: return null
+        val node = bestNode(query, navigationTargets(nodes), editableOnly = false) ?: return null
         if (!node.clickable && !node.editable) return null
         return AgentAction.Tap(node.id)
     }

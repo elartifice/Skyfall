@@ -90,6 +90,15 @@ class ScreenQuestionsTest {
     }
 
     @Test
+    fun recognizesAccentedWordBoundariesAcrossRuntimes() {
+        assertTrue(ScreenQuestions.isQuestion("¿Qué veo?"))
+        assertTrue(ScreenQuestions.needsPixels("¿Qué hay en el menú?", clock.nodes))
+        assertTrue(ScreenQuestions.needsPixels("¿Qué iconos hay aquí?", clock.nodes))
+        assertFalse(ScreenQuestions.isQuestion("quédame"))
+        assertFalse(ScreenQuestions.needsPixels("What is on the menúes?", clock.nodes))
+    }
+
+    @Test
     fun visualQuestionUsesOnlyOneRequestAndNeverSendsTheTree() = runBlocking {
         val vision = RecordingVision()
         for (phrase in listOf(

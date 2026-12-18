@@ -6,10 +6,13 @@ import kotlinx.coroutines.CancellationException
 object ScreenQuestions {
     private enum class Kind { COMMAND, OVERVIEW, APP, VISUAL, OTHER_QUESTION }
 
+    // Java and Android disagree about whether accented letters are word characters in \b.
+    private const val START = """(?<![\p{L}\p{M}\p{N}_])"""
+    private const val END = """(?![\p{L}\p{M}\p{N}_])"""
     private val courtesy = Regex("""^(?:please |por favor |(?:can|could|would) you (?:please )?|puedes )+""")
     private val question = Regex(
         """^(?:what|whats|which|where|why|when|who|how|is|are|does|do (?:i|you|we|they)|describe|read|summari[sz]e|explain|tell me|""" +
-            """qu[eé]|cu[aá]l|cu[aá]nto|d[oó]nde|c[oó]mo|lee|resume|dime)(?![\p{L}\p{N}_])""",
+            """qu[eé]|cu[aá]l|cu[aá]nto|d[oó]nde|c[oó]mo|lee|resume|dime)$END""",
     )
     private val overview = Regex(
         """(?:tell me )?(?:(?:what(?:'s|s| is| do (?:you|i) see| can you see)|describe|read|summari[sz]e) """ +
@@ -24,23 +27,23 @@ object ScreenQuestions {
         """^(?:(?:tell|show|teach) me |explain (?:to me )?|(?:me )?(?:puedes )?(?:decir|dime|explica|explícame) )?""" +
             """(?:how to|(?:how|where) (?:do|can|could|should|would) (?:i|we|you)(?! look in )|""" +
             """what (?:do|can|should) i (?:tap|press|click|open)|what(?:'s| is) (?:the |a )?(?:best )?way to|""" +
-            """c[oó]mo (?!se ve\b|se ven\b|es\b|son\b|luce\b)\p{L}+|d[oó]nde (?:puedo|encuentro|debo))\b""",
+            """c[oó]mo (?!se ve$END|se ven$END|es$END|son$END|luce$END)\p{L}+|d[oó]nde (?:puedo|encuentro|debo))$END""",
     )
     private val visual = Regex(
-        """\b(?:screen|display|screenshot|photos?|pictures?|images?|colou?rs?|icons?|menu|on here|shown here|""" +
-            """pantalla|foto|imagen|icono|menú|aqu[ií])\b""",
+        """$START(?:screen|display|screenshot|photos?|pictures?|images?|colou?rs?|icons?|menu|on here|shown here|""" +
+            """pantalla|foto|imagen|icono|menú|aqu[ií])$END""",
     )
     private val navigation = Regex(
         """(?:open|show|find|locate|look for|go to|take me to|navigate to|switch to|tap|click|abre|muestra|busca|ve a|toca) """ +
             """[\p{L}][\p{L} -]{0,75}""",
     )
     private val sensitive = Regex(
-        """(?i)\b(?:type|enter|write|dictate|paste|say|create|add|edit|save|share|message|chat|email|call|reply|""" +
+        """(?i)$START(?:type|enter|write|dictate|paste|say|create|add|edit|save|share|message|chat|email|call|reply|""" +
             """send|submit|post|publish|tweet|compose|delete|remove|buy|purchase|pay|order|checkout|transfer|install|""" +
             """change|enable|disable|turn|set|toggle|confirm|accept|allow|agree|reset|cancel|sign|login|password|""" +
             """erase|clear|uninstall|apply|subscribe|join|block|report|forward|upload|download|grant|approve|unlock|""" +
             """pin|code|account|card|bank|wallet|key|enviar|envía|publicar|escribe|pagar|comprar|eliminar|""" +
-            """borrar|borr[aá]|aceptar|confirmar|permitir|guardar|contraseña|clave|cuenta)\b""",
+            """borrar|borr[aá]|aceptar|confirmar|permitir|guardar|contraseña|clave|cuenta)$END""",
     )
 
     private fun kind(utterance: String): Kind {

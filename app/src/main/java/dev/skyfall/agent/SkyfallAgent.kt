@@ -120,7 +120,7 @@ class SkyfallAgent(
             }
             // Never hand a failed write, dismissed hold or stale target to another executor.
             if (!missed(attempted) || fast !is AgentAction.OpenApp) return listOf(attempted)
-            if (FastPath.isAppName(fast.name)) return listOf(attempted)
+            if (FastPath.isAppName(fast.name) || snap.header.packageName == "dev.skyfall") return listOf(attempted)
             val tap = FastPath.visibleTap(fast.name, snap.nodes)
             if (tap != null) {
                 return listOf(act(command, index(), Paths.FAST, tap, snap, seen.copy(parsed = tap.traceLine())))
