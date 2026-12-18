@@ -49,6 +49,8 @@ object OverlayPill {
     private var edgePx = 0
     private var minY = 0
 
+    fun canCancel(): Boolean = root?.isShown == true && root?.isAttachedToWindow == true
+
     /** @return false when the accessibility window token is not ready yet. */
     fun attach(service: SkyfallAccessibilityService, runtime: SkyfallRuntime): Boolean {
         detach()
@@ -80,6 +82,8 @@ object OverlayPill {
             setTextColor(colors.accent)
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
+            minimumHeight = px(44)
+            gravity = Gravity.CENTER
             setPadding(px(10), px(6), px(8), px(6))
             setOnClickListener { runtime.requestStop() }
         }
@@ -163,6 +167,7 @@ object OverlayPill {
         }
         dragArea.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
         transcript.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
+        body.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
         try {
             manager.addView(pill, params)
         } catch (error: WindowManager.BadTokenException) {
@@ -266,10 +271,18 @@ object OverlayPill {
         view.visibility = if (state.visible) View.VISIBLE else View.GONE
         val colors = colors(service)
         val hint = service.getString(R.string.listen_hint)
-        titleView?.text = chipLabel(service, state.title)
+        waveView?.listening = state.listening
+        waveView?.level = state.level
+        waveView?.color = colors.accent
         val countdown = state.countdownSec
-        val subtitle = if (countdown == null) state.subtitle else "${state.subtitle}  ·  ${countdown}s"
+        val subtitle = state.subtitle
         val showStatus = PillChrome.showSubtitle(state.title, subtitle, hint)
+        val key = "${state.visible}|${state.title}|$subtitle|$showStatus|${state.transcript}|${state.listening}|${state.busy}|$countdown"
+        if (key == lastKey) return
+        val title = chipLabel(service, state.title)
+        // Keep the remaining time visible even when the preview spans several lines.
+        titleView?.text = if (countdown == null) title else "$title · ${countdown}s"
+        statusView?.maxLines = if (state.busy && countdown == null) 2 else 4
         statusView?.text = subtitle
         statusView?.visibility = if (showStatus) View.VISIBLE else View.GONE
         transcriptView?.text = state.transcript
@@ -277,9 +290,7 @@ object OverlayPill {
         val density = service.resources.displayMetrics.density
         val maxW = PillLayout.maxWidth(service.resources.displayMetrics.widthPixels, edgePx)
         transcriptView?.maxWidth = (maxW - (24 * density).toInt()).coerceAtLeast((80 * density).toInt())
-        waveView?.listening = state.listening
-        waveView?.level = state.level
-        waveView?.color = colors.accent
+        stopButton?.visibility = if (state.busy || state.listening) View.VISIBLE else View.GONE
         stopButton?.text = service.getString(if (countdown == null) R.string.pill_stop else R.string.pill_cancel)
         val spoken = buildString {
             append(titleView?.text ?: "")
@@ -287,8 +298,6 @@ object OverlayPill {
             if (showStatus) append(". ").append(subtitle)
         }
         view.contentDescription = spoken
-        val key = "${state.visible}|${state.title}|$subtitle|$showStatus|${state.transcript}"
-        if (key == lastKey) return
         val animate = state.transcript != lastTranscript
         lastTranscript = state.transcript
         lastKey = key

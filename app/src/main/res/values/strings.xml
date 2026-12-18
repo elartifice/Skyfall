@@ -95,7 +95,10 @@
     <string name="phase_failed">Couldn\'t start</string>
     <string name="download_model">Download model</string>
     <string name="import_model">Import from file</string>
-    <string name="vision_body">Used when the screen is hard to read as text, or you ask about a photo. The key stays on this phone.</string>
+    <string name="vision_body">With a key, Skyfall sends a screenshot and your question to this provider when you ask about visual details or there is too little text to describe the screen. The key is saved on this phone and sent to the provider to authenticate.</string>
+    <string name="vision_key_scope">Changing the provider or base URL clears your saved key and turns off navigation hints.</string>
+    <string name="vision_navigation_advice">Cloud navigation hints</string>
+    <string name="vision_navigation_body">Requires a key. When Skyfall can’t find a navigation target on your phone, send a screenshot and your command to the selected provider. You choose whether to tap the suggested control. Provider charges may apply.</string>
     <string name="provider_gemini">Gemini</string>
     <string name="provider_openai">OpenAI-compatible</string>
     <string name="api_key">API key</string>
@@ -128,4 +131,13 @@
     <string name="pill_stop">Stop</string>
     <string name="pill_cancel">Cancel</string>
     <string name="pill_hide">Hide Skyfall</string>
+    <string name="pill_answer">Answer</string>
+    <string name="step_done">Done</string>
+    <string name="step_home">Went to the home screen</string>
+    <string name="command_needs_access">Turn on Skyfall in Accessibility settings.</string>
+    <string name="command_interrupted">The command was interrupted. Check the screen before trying again.</string>
+    <string name="command_needs_model">Download the model in Skyfall settings or try naming a visible button.</string>
+    <string name="command_model_failed">The local model could not start. Check Skyfall settings.</string>
+    <string name="command_model_starting">The local model is starting. Try again in a moment.</string>
+    <string name="mic_start_failed">Open Skyfall to start the microphone again.</string>
 </resources>

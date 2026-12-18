@@ -11,6 +11,7 @@ object AndySelect {
     const val TEMPERATURE = 0.9070068176689573
     const val TAU = 0.44940582353426284
     private const val MAX_ELEMENTS = 80
+    private const val MODEL_NODE_LIMIT = 40
     private val flags = listOf("click", "edit", "scroll", "check", "checked", "selected", "focused")
 
     private const val SYSTEM =
@@ -48,6 +49,26 @@ object AndySelect {
     }
 
     data class Pick(val candidate: Candidate?, val confidence: Double, val acted: Boolean)
+
+    /**
+     * The deterministic matcher can inspect long feeds. Keep the CPU selector
+     * bounded without hiding competing actions or renumbering screen IDs.
+     * An empty result tells the caller to defer, not choose from a partial set.
+     */
+    fun modelNodes(nodes: List<UiNode>): List<UiNode> {
+        val active = nodes.filter { it.enabled }
+        if (active.size <= MODEL_NODE_LIMIT) return active
+        fun control(node: UiNode) = node.clickable || node.editable || node.scrollable
+        if (active.count(::control) > MODEL_NODE_LIMIT) return emptyList()
+        val keep = active.sortedBy {
+            when {
+                control(it) -> 0
+                it.selected || it.focused || it.checked -> 1
+                else -> 2
+            }
+        }.take(MODEL_NODE_LIMIT).map { it.id }.toSet()
+        return active.filter { it.id in keep }
+    }
 
     fun fromNodes(nodes: List<UiNode>): List<Element> = nodes.map { node ->
         val flagList = buildList {
@@ -125,7 +146,12 @@ object AndySelect {
     }
 
     fun decide(logprobs: DoubleArray, candidates: List<Candidate>, temperature: Double = TEMPERATURE, tau: Double = TAU): Pick {
-        if (logprobs.isEmpty() || logprobs.size != candidates.size) {
+        // A missing candidate changes every probability in this closed set. Never
+        // renormalize around one failed decode, or accept an invalid backend reply.
+        if (logprobs.isEmpty() || logprobs.size != candidates.size ||
+            logprobs.any { !it.isFinite() || it <= -1e30 } ||
+            temperature <= 0.0 || !temperature.isFinite() || tau !in 0.0..1.0
+        ) {
             return Pick(null, 0.0, acted = false)
         }
         val scaled = DoubleArray(logprobs.size) { logprobs[it] / temperature }

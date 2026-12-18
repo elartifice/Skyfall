@@ -95,7 +95,10 @@
     <string name="phase_failed">No se pudo iniciar</string>
     <string name="download_model">Descargar modelo</string>
     <string name="import_model">Importar desde un archivo</string>
-    <string name="vision_body">Se usa cuando la pantalla no se lee bien como texto, o cuando preguntas por una foto. La clave se queda en el teléfono.</string>
+    <string name="vision_body">Con una clave, Skyfall envía una captura y tu pregunta a este proveedor cuando preguntas por detalles visuales o hay poco texto para describir la pantalla. La clave se guarda en el teléfono y se envía al proveedor para autenticar la solicitud.</string>
+    <string name="vision_key_scope">Cambiar de proveedor o de URL base borra la clave guardada y desactiva las sugerencias de navegación.</string>
+    <string name="vision_navigation_advice">Sugerencias de navegación en la nube</string>
+    <string name="vision_navigation_body">Requiere una clave. Si Skyfall no encuentra el destino en el teléfono, envía una captura y tu orden al proveedor elegido. Tú decides si pulsas el control sugerido. El proveedor puede cobrar por la consulta.</string>
     <string name="provider_gemini">Gemini</string>
     <string name="provider_openai">Compatible con OpenAI</string>
     <string name="api_key">Clave de API</string>
@@ -128,4 +131,13 @@
     <string name="pill_stop">Detener</string>
     <string name="pill_cancel">Cancelar</string>
     <string name="pill_hide">Ocultar Skyfall</string>
+    <string name="pill_answer">Respuesta</string>
+    <string name="step_done">Hecho</string>
+    <string name="step_home">Volvió a la pantalla de inicio</string>
+    <string name="command_needs_access">Activa Skyfall en los ajustes de accesibilidad.</string>
+    <string name="command_interrupted">Se interrumpió la orden. Comprueba la pantalla antes de volver a intentarlo.</string>
+    <string name="command_needs_model">Descarga el modelo en los ajustes de Skyfall o di el nombre de un botón visible.</string>
+    <string name="command_model_failed">El modelo local no se pudo iniciar. Revisa los ajustes de Skyfall.</string>
+    <string name="command_model_starting">El modelo local se está iniciando. Inténtalo en un momento.</string>
+    <string name="mic_start_failed">Abre Skyfall para volver a iniciar el micrófono.</string>
 </resources>

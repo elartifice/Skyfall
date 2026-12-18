@@ -50,6 +50,8 @@ data class RawNode(
     val depth: Int = 0,
     val resourceId: String = "",
     val children: List<RawNode> = emptyList(),
+    val windowId: Int = -1,
+    val enabled: Boolean = true,
 )
 
 data class UiNode(
@@ -69,6 +71,10 @@ data class UiNode(
     val bounds: Bounds = Bounds(),
     val depth: Int = 0,
     val resourceId: String = "",
+    val windowId: Int = -1,
+    val enabled: Boolean = true,
+    // Exact readback for comparing a draft after a hold. Never used in model prompts.
+    val inputValue: String = "",
 ) {
     val label: String
         get() = when {
@@ -89,6 +95,7 @@ sealed class AgentAction {
         is Type -> "type($nodeId, $text)"
         is Back -> "back()"
         is OpenApp -> "openApp($name)"
+        is OpenPage -> "openPage($name)"
         is OpenSettings -> "openSettings($intentAction)"
         is Answer -> "answer($text)"
         is Done -> "done"
@@ -102,6 +109,7 @@ sealed class AgentAction {
         is Type -> if (nodeId == 0) "type $text" else "type $nodeId $text"
         is Back -> "back"
         is OpenApp -> "open_app $name"
+        is OpenPage -> "open_page $name"
         is OpenSettings -> "open_settings $intentAction"
         is Answer -> "answer $text"
         is Done -> "done"
@@ -129,6 +137,14 @@ sealed class AgentAction {
     }
 
     data class OpenApp(val name: String) : AgentAction() {
+        override val tool = "openApp"
+        override val args = mapOf("name" to name)
+    }
+
+    enum class Page(val title: String) { ALARMS("Alarms"), EVENT("New calendar event") }
+
+    data class OpenPage(val page: Page) : AgentAction() {
+        val name = page.title
         override val tool = "openApp"
         override val args = mapOf("name" to name)
     }
@@ -198,7 +214,7 @@ data class ScreenSnap(
     val header: ScreenHeader = ScreenHeader(),
 )
 
-data class ExecResult(val ok: Boolean, val detail: String)
+data class ExecResult(val ok: Boolean, val detail: String, val pendingReadback: Boolean = false)
 
 data class ModelResponse(
     val text: String,
@@ -232,6 +248,7 @@ interface ActionModel {
 
 interface VisionFallback {
     val configured: Boolean
+    val navigationAdvice: Boolean get() = false
     suspend fun ask(question: String, uiTree: String): VisionAnswer
 }
 

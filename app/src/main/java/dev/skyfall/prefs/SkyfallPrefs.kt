@@ -5,29 +5,34 @@ import android.content.Context
 class SkyfallPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("skyfall", Context.MODE_PRIVATE)
 
-    var vlmApiKey: String
+    val vlmApiKey: String
         get() = prefs.getString(KEY_VLM, "").orEmpty()
-        set(value) {
-            prefs.edit().putString(KEY_VLM, value.trim()).apply()
-        }
 
-    var vlmProvider: String
+    val vlmProvider: String
         get() = prefs.getString(KEY_PROVIDER, PROVIDER_GEMINI).orEmpty().ifBlank { PROVIDER_GEMINI }
-        set(value) {
-            prefs.edit().putString(KEY_PROVIDER, value).apply()
-        }
 
-    var vlmModel: String
+    val vlmModel: String
         get() = prefs.getString(KEY_MODEL, "").orEmpty()
-        set(value) {
-            prefs.edit().putString(KEY_MODEL, value.trim()).apply()
-        }
 
-    var vlmBaseUrl: String
+    val vlmBaseUrl: String
         get() = prefs.getString(KEY_BASE, DEFAULT_OPENAI_BASE).orEmpty().ifBlank { DEFAULT_OPENAI_BASE }
-        set(value) {
-            prefs.edit().putString(KEY_BASE, value.trim()).apply()
-        }
+
+    val navigationAdvice: Boolean
+        get() = prefs.getBoolean(KEY_ADVICE, false)
+
+    /** Change destination and credentials together. A key saved for one provider never follows a switch. */
+    fun saveVision(provider: String, apiKey: String, model: String, baseUrl: String, advice: Boolean) {
+        val base = baseUrl.trim().ifBlank { DEFAULT_OPENAI_BASE }
+        val changed = provider != vlmProvider || provider == PROVIDER_OPENAI && base.trimEnd('/') != vlmBaseUrl.trimEnd('/')
+        val key = if (changed) "" else apiKey.trim()
+        prefs.edit()
+            .putString(KEY_PROVIDER, provider)
+            .putString(KEY_VLM, key)
+            .putString(KEY_MODEL, model.trim())
+            .putString(KEY_BASE, base)
+            .putBoolean(KEY_ADVICE, key.isNotEmpty() && advice)
+            .apply()
+    }
 
     /** Left edge of the status pill, or [UNSET] until the tester drags it. */
     var pillX: Int
@@ -72,6 +77,7 @@ class SkyfallPrefs(context: Context) {
         private const val KEY_PROVIDER = "vlm_provider"
         private const val KEY_MODEL = "vlm_model"
         private const val KEY_BASE = "vlm_base"
+        private const val KEY_ADVICE = "vlm_navigation_advice"
         private const val KEY_DOWNLOAD = "model_download_id"
         private const val KEY_PILL_X = "pill_x"
         private const val KEY_PILL_Y = "pill_y"

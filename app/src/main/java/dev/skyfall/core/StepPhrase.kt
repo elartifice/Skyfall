@@ -9,6 +9,8 @@ sealed class StepCopy {
     data object Back : StepCopy()
     data class OpenedSettings(val name: String) : StepCopy()
     data class Answer(val text: String) : StepCopy()
+    data object Done : StepCopy()
+    data object Home : StepCopy()
     data object Cancelled : StepCopy()
     data object Stopped : StepCopy()
     data object Failed : StepCopy()
@@ -17,9 +19,11 @@ sealed class StepCopy {
 object StepPhrase {
     fun of(step: StepLog): StepCopy {
         val detail = step.detail.trim()
-        if (detail.equals("cancelled", ignoreCase = true)) return StepCopy.Cancelled
-        if (detail.equals("stopped", ignoreCase = true)) return StepCopy.Stopped
-        if (!step.executed && step.tool != "answer") return StepCopy.Failed
+        if (!step.executed) return when (detail.lowercase()) {
+            "cancelled" -> StepCopy.Cancelled
+            "stopped" -> StepCopy.Stopped
+            else -> StepCopy.Failed
+        }
         return when (step.tool) {
             "openApp" -> {
                 val name = detail.ifBlank { step.args["name"].orEmpty() }
@@ -36,6 +40,8 @@ object StepPhrase {
             }
             "type" -> StepCopy.Typed(step.args["text"].orEmpty())
             "back" -> StepCopy.Back
+            "done" -> StepCopy.Done
+            "home" -> StepCopy.Home
             "openSettings" -> StepCopy.OpenedSettings(settingsName(step.args["action"].orEmpty()))
             "answer" -> {
                 val text = step.args["text"].orEmpty().ifBlank { detail }

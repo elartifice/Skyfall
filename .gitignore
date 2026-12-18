@@ -16,3 +16,7 @@ skyfall-release-signing.txt
 third_party/
 .externalNativeBuild/
 .DS_Store
+
+# Local screen recordings and Kotlin caches
+/*.mp4
+.kotlin/

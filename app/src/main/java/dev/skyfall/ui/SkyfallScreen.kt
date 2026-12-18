@@ -152,6 +152,7 @@ fun SkyfallScreen() {
                     apiKey = runtime.prefs.vlmApiKey,
                     model = runtime.prefs.vlmModel,
                     baseUrl = runtime.prefs.vlmBaseUrl,
+                    navigationAdvice = runtime.prefs.navigationAdvice,
                 ),
                 update = updateDraft(updateState, updater.installedLabel()),
                 busy = busy,
@@ -162,10 +163,7 @@ fun SkyfallScreen() {
                 onDownload = { runtime.downloadModel() },
                 onImport = { importModel.launch(arrayOf("*/*")) },
                 onVision = { draft ->
-                    runtime.prefs.vlmProvider = draft.provider
-                    runtime.prefs.vlmApiKey = draft.apiKey
-                    runtime.prefs.vlmModel = draft.model
-                    runtime.prefs.vlmBaseUrl = draft.baseUrl
+                    runtime.prefs.saveVision(draft.provider, draft.apiKey, draft.model, draft.baseUrl, draft.navigationAdvice)
                 },
                 onCheckUpdate = { updater.checkFromButton() },
                 onStartUpdate = { updater.startUpdate() },

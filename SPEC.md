@@ -9,8 +9,9 @@ A tiny Kotlin Android app can run five real voice commands on a Pixel 8 Pro
    in the loop, in under 2 seconds.
 2. On-device Andy-Select v2 2B (`andy-select-v2-2b-Q4_K_M.gguf`) through
    llama.cpp on the CPU, for up to five UI-tree steps the fast path cannot see.
-3. An optional frontier vision model, only when the tree is too thin or the
-   question is about pixels, using a key the user typed into local preferences.
+3. An optional frontier vision model for sparse screens and visual questions.
+   An additional opt-in permits read-only navigation hints on local misses.
+   Both require a key from the user.
 
 If this fails, a bigger shell will not fix it.
 
@@ -25,8 +26,13 @@ If this fails, a bigger shell will not fix it.
   under 2 seconds, not counting the window-settle wait after `openApp`.
 - Andy runs on the CPU (4 threads, arm64 dotprod and i8mm). A pick below
   the published confidence threshold, or `handoff`, does not touch the screen.
-- Typing, and taps whose label is Send, Delete, Pay, Confirm, Submit, or Post,
-  wait 5 seconds on the status pill and do nothing if Cancel is pressed.
+- Typing and taps labeled Send, Delete, Confirm, Submit or Post wait 5 seconds.
+  Cancel aborts the pending action. A changed target or draft stops execution.
+  Reject recognized payment controls and model-selected write actions.
+- Use separate countdowns for typing and sending. A request to compose a post
+  ends at the draft. Publishing requires a separate command.
+- Confirm alarm switch state after a change. Leave an already correct alarm alone.
+- Never execute a step returned by the vision provider.
 - The log records, per step, `fast-path` / `andy-select` /
   `vlm-fallback`, total ms, and pass/fail, and can export that log.
 
@@ -44,7 +50,7 @@ and a clean debug build. Latency numbers come from the on-device benchmark.
 ## Five commands
 
 Run them in order on the Pixel. Each action step must be `fast-path` and
-under 2 seconds. The question must return a non-empty answer.
+under 2 seconds of action time, excluding deliberate holds. The question must return a non-empty answer.
 
 | # | Utterance | What "pass" means |
 | --- | --- | --- |
@@ -52,7 +58,7 @@ under 2 seconds. The question must return a non-empty answer.
 | 2 | Scroll down and then scroll up | `scroll(down)` then `scroll(up)` |
 | 3 | Open Clock and tap Alarm | `openApp(Clock)`, then a tap whose label contains "alarm" |
 | 4 | Go back | `back()` |
-| 5 | What is on this screen? | `answer` from `vlm-fallback` when a key is set and the tree is thin or the question is visual. Andy does not describe the screen. |
+| 5 | What is on this screen? | Quote visible labels locally. With a saved key, use vision if too few labels are available. |
 
 ## Architecture
 
@@ -60,11 +66,13 @@ under 2 seconds. The question must return a non-empty answer.
 utterance
   -> clause split ("and then" / "then" / "and tap|open|scroll|...")
   -> each clause:
+       read-only?  -> answer locally from labels where possible
        fast path?  -> execute
        else screen question that needs pixels, and a VLM key is set?
                    -> screenshot + HTTP vision model
        else        -> Andy-Select, one scored action, up to 5 steps
-write action? -> 5s pill countdown -> Cancel aborts
+       local miss? -> optional navigation hint, no automatic tap
+explicit write? -> 5s pill countdown -> recheck target -> execute unless cancelled
 ```
 
 `ActionModel` scores candidate JSON strings. Another backend implements
@@ -81,5 +89,5 @@ optional HTTP client.
 
 ## Out of scope
 
-Accounts, onboarding, Play Console, telemetry, bundled weights, a custom
-speech model, gesture theaters, and any tool with more than two arguments.
+Account management, Play Console, telemetry, bundled weights, a custom
+speech model, payments and automatic execution of cloud suggestions.

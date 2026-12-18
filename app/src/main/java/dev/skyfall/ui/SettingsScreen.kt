@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -42,6 +45,7 @@ data class VisionDraft(
     val apiKey: String,
     val model: String,
     val baseUrl: String,
+    val navigationAdvice: Boolean = false,
 )
 
 data class UpdateDraft(
@@ -204,23 +208,49 @@ private fun VisionGroup(initial: VisionDraft, onVision: (VisionDraft) -> Unit) {
     var key by remember(initial.apiKey) { mutableStateOf(initial.apiKey) }
     var model by remember(initial.model) { mutableStateOf(initial.model) }
     var base by remember(initial.baseUrl) { mutableStateOf(initial.baseUrl) }
-    fun push() = onVision(VisionDraft(provider, key, model, base))
+    var advice by remember(initial.navigationAdvice) { mutableStateOf(initial.navigationAdvice) }
+    fun push() = onVision(VisionDraft(provider, key, model, base, advice))
+    fun changeProvider(next: String) {
+        if (next == provider) return
+        provider = next
+        key = ""
+        model = ""
+        advice = false
+        push()
+    }
     Group(stringResource(R.string.section_vision)) {
         Text(stringResource(R.string.vision_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Choice(stringResource(R.string.provider_gemini), provider == SkyfallPrefs.PROVIDER_GEMINI) {
-                provider = SkyfallPrefs.PROVIDER_GEMINI
-                push()
+                changeProvider(SkyfallPrefs.PROVIDER_GEMINI)
             }
             Choice(stringResource(R.string.provider_openai), provider == SkyfallPrefs.PROVIDER_OPENAI) {
-                provider = SkyfallPrefs.PROVIDER_OPENAI
-                push()
+                changeProvider(SkyfallPrefs.PROVIDER_OPENAI)
             }
+        }
+        Text(stringResource(R.string.vision_key_scope), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (provider == SkyfallPrefs.PROVIDER_OPENAI) {
+            OutlinedTextField(
+                value = base,
+                onValueChange = {
+                    if (base.trim().trimEnd('/') != it.trim().trimEnd('/')) {
+                        key = ""
+                        advice = false
+                    }
+                    base = it
+                    push()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.base_url)) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+            )
         }
         OutlinedTextField(
             value = key,
             onValueChange = {
                 key = it
+                if (key.isBlank()) advice = false
                 push()
             },
             modifier = Modifier.fillMaxWidth(),
@@ -243,19 +273,26 @@ private fun VisionGroup(initial: VisionDraft, onVision: (VisionDraft) -> Unit) {
             keyboardOptions = KeyboardOptions.Default,
             shape = RoundedCornerShape(14.dp),
         )
-        if (provider == SkyfallPrefs.PROVIDER_OPENAI) {
-            OutlinedTextField(
-                value = base,
+        Row(
+            modifier = Modifier.fillMaxWidth().toggleable(
+                value = advice,
+                enabled = key.isNotBlank(),
+                role = Role.Switch,
                 onValueChange = {
-                    base = it
+                    advice = it
                     push()
                 },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.base_url)) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.vision_navigation_advice),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
             )
+            Switch(checked = advice, enabled = key.isNotBlank(), onCheckedChange = null)
         }
+        Text(stringResource(R.string.vision_navigation_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -2,6 +2,7 @@ package dev.skyfall.ui
 
 import android.app.Activity
 import android.os.Bundle
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -29,6 +30,12 @@ class TypeTargetActivity : Activity() {
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            // targetSdk 35 lays this activity behind the status bar and camera cutout.
+            setOnApplyWindowInsetsListener { view, insets ->
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                insets
+            }
             addView(field)
             addView(send)
             addView(result)
