@@ -12,16 +12,22 @@ jobs:
   release:
     runs-on: ubuntu-latest
     env:
-      # Local builds stay at versionCode 1. Run numbers start at 1, so the first
-      # published release is 2 and every later run is greater than the last.
-      SKYFALL_VERSION_CODE: ${{ github.run_number + 1 }}
-      SKYFALL_VERSION_NAME: 0.1.${{ github.run_number + 1 }}
       SKYFALL_KEYSTORE_BASE64: ${{ secrets.SKYFALL_KEYSTORE_BASE64 }}
       SKYFALL_KEYSTORE_PASSWORD: ${{ secrets.SKYFALL_KEYSTORE_PASSWORD }}
       SKYFALL_KEY_PASSWORD: ${{ secrets.SKYFALL_KEY_PASSWORD }}
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version from commit count
+        run: |
+          set -eu
+          CODE=$(git rev-list --count HEAD)
+          test "$CODE" -gt 1
+          echo "SKYFALL_VERSION_CODE=${CODE}" >> "$GITHUB_ENV"
+          echo "SKYFALL_VERSION_NAME=0.1.${CODE}" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:

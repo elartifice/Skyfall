@@ -27,6 +27,24 @@ class PillLayoutTest {
     }
 
     @Test
+    fun maxWidthStaysInsideTheGestureInsets() {
+        val screen = 1080
+        val inset = 48
+        val width = PillLayout.maxWidth(screen, inset)
+        assertEquals((screen * 0.8f).toInt(), width)
+        assertFalse(PillLayout.coversBackEdge(PillLayout.clampX(0, width, screen, inset), width, screen, inset))
+        val centered = (screen - width) / 2
+        assertFalse(PillLayout.coversBackEdge(centered, width, screen, inset))
+    }
+
+    @Test
+    fun narrowScreenUsesTheSafeWidth() {
+        val width = PillLayout.maxWidth(200, 48)
+        assertEquals(200 - 96, width)
+        assertFalse(PillLayout.coversBackEdge(PillLayout.clampX(0, width, 200, 48), width, 200, 48))
+    }
+
+    @Test
     fun clampPullsAPillOutOfTheGestureStrip() {
         assertEquals(48, PillLayout.clampX(0, 220, 1080, 48))
         assertEquals(1080 - 48 - 220, PillLayout.clampX(2000, 220, 1080, 48))

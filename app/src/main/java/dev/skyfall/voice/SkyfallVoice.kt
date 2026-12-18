@@ -34,6 +34,7 @@ class SkyfallVoice(
     private val onCommand: (String) -> Unit,
     private val onIdle: () -> Unit,
     private val onMicDenied: () -> Unit,
+    private val onLevel: (Float) -> Unit = {},
 ) {
     private val app = context.applicationContext
     private var recognizer: SpeechRecognizer? = null
@@ -43,6 +44,7 @@ class SkyfallVoice(
     private var fellBack = false
     private var gotWords = false
     private var lastRmsLogMs = 0L
+    private var lastLevelMs = 0L
 
     val active: Boolean get() = mode != Mode.IDLE
 
@@ -67,6 +69,7 @@ class SkyfallVoice(
         gotWords = false
         silenceSince = 0L
         lastRmsLogMs = 0L
+        lastLevelMs = 0L
         mode = next
         onListening(true, "")
         onMain { if (mode == next) listen(forceDefault = false) }
@@ -138,6 +141,10 @@ class SkyfallVoice(
         override fun onRmsChanged(rmsdB: Float) {
             onMain {
                 val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastLevelMs >= LEVEL_MS) {
+                    lastLevelMs = now
+                    onLevel(rmsdB)
+                }
                 if (now - lastRmsLogMs >= RMS_LOG_MS) {
                     lastRmsLogMs = now
                     Log.i(TAG, "onRmsChanged $rmsdB onDevice=$onDevice")
@@ -307,6 +314,7 @@ class SkyfallVoice(
     private companion object {
         const val TAG = "Skyfall"
         const val RMS_LOG_MS = 500L
+        const val LEVEL_MS = 50L
         const val SILENT_FALLBACK_MS = 4_000L
     }
 }

@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Skyfall</string>
+    <string name="accessibility_description">Skyfall lee la pantalla que estás viendo y hace los toques, desplazamientos y aperturas de apps que pides por voz. Toca el botón de accesibilidad o la pastilla de estado para empezar a escuchar, y tócalo otra vez para parar. Sigue escuchando hasta que digas stop o para, toques Detener, o te quedes en silencio 30 segundos. Espera cinco segundos antes de escribir o tocar Enviar, Eliminar, Pagar, Confirmar o Enviar formulario, y Cancelar en la pastilla detiene esa acción.</string>
+    <string name="listening_notification">El micrófono está activo para órdenes de voz.</string>
+    <string name="listen_hint">Di una orden. Di stop o para cuando termines.</string>
+    <string name="mic_then_pill">Permite el micrófono y vuelve a tocar la pastilla.</string>
+    <string name="mic_required">Hace falta el permiso del micrófono para escuchar.</string>
+
+    <string name="cd_settings">Ajustes</string>
+    <string name="cd_back">Volver</string>
+    <string name="cd_mic">Micrófono</string>
+    <string name="cd_send">Enviar</string>
+    <string name="cd_stop_listening">Dejar de escuchar</string>
+    <string name="wordmark">Skyfall</string>
+
+    <string name="chip_ready">En el dispositivo · Listo</string>
+    <string name="chip_starting">En el dispositivo · Arrancando</string>
+    <string name="chip_setup">En el dispositivo · Configuración</string>
+    <string name="chip_unavailable">En el dispositivo · No disponible</string>
+    <string name="chip_working">En el dispositivo · Trabajando</string>
+
+    <string name="empty_title">¿Qué quieres que haga Skyfall?</string>
+    <string name="empty_body">Escucha y actúa en este teléfono.</string>
+    <string name="suggest_alarm">Pon una alarma a las 7:30</string>
+    <string name="suggest_bluetooth">Activa el Bluetooth</string>
+    <string name="suggest_screen">¿Qué hay en mi pantalla?</string>
+    <string name="suggest_settings">Abre Ajustes</string>
+    <string name="composer_hint">Pídeselo a Skyfall</string>
+    <string name="listening">Escuchando</string>
+
+    <string name="step_opened">Abrió %1$s</string>
+    <string name="step_tapped">Tocó %1$s</string>
+    <string name="step_scrolled_down">Desplazó hacia abajo</string>
+    <string name="step_scrolled_up">Desplazó hacia arriba</string>
+    <string name="step_typed">Escribió %1$s</string>
+    <string name="step_back">Volvió atrás</string>
+    <string name="step_settings">Abrió Ajustes</string>
+    <string name="step_failed">No se pudo</string>
+    <string name="step_cancelled">Cancelado</string>
+    <string name="step_stopped">Parado</string>
+    <string name="meta_on_device">en el dispositivo · %1$s</string>
+    <string name="meta_vision">visión · %1$s</string>
+
+    <string name="update_available">Actualización disponible</string>
+    <string name="update_action">Actualizar</string>
+    <string name="update_installing">Instalando la actualización</string>
+
+    <string name="settings">Ajustes</string>
+    <string name="skip">Omitir</string>
+    <string name="not_now">Ahora no</string>
+    <string name="continue_label">Continuar</string>
+    <string name="start">Empezar</string>
+    <string name="on">Activado</string>
+    <string name="off">Desactivado</string>
+
+    <string name="onboard_kicker">Paso %1$d de 3</string>
+    <string name="onboard_title_access">Deja que Skyfall vea la pantalla</string>
+    <string name="onboard_body_access">Activa el servicio de accesibilidad para que Skyfall pueda tocar, desplazarse y abrir aplicaciones.</string>
+    <string name="onboard_enable">Activar accesibilidad</string>
+    <string name="onboard_access_on">La accesibilidad está activada.</string>
+    <string name="onboard_title_mic">Permite el micrófono</string>
+    <string name="onboard_body_mic">Skyfall te escucha en este teléfono. Puedes hablar desde el chat o desde la pastilla sobre otras apps.</string>
+    <string name="onboard_allow_mic">Permitir micrófono</string>
+    <string name="onboard_mic_on">El micrófono está permitido.</string>
+    <string name="onboard_title_model">Descarga el modelo del teléfono</string>
+    <string name="onboard_body_model">El modelo se queda en este teléfono. Ocupa unos 2,5 GB, así que es más cómodo por Wi-Fi.</string>
+    <string name="onboard_download">Descargar modelo</string>
+    <string name="onboard_model_ready">El modelo está listo.</string>
+    <string name="wifi_note">Unos 2,5 GB. Mejor con Wi-Fi.</string>
+
+    <string name="section_phone">Teléfono</string>
+    <string name="section_model">Modelo en el dispositivo</string>
+    <string name="section_vision">Visión</string>
+    <string name="section_updates">Actualizaciones</string>
+    <string name="section_advanced">Avanzado</string>
+    <string name="advanced_note">Herramientas de desarrollo para la prueba de cinco órdenes.</string>
+    <string name="accessibility_title">Accesibilidad</string>
+    <string name="accessibility_body">Skyfall lee la pantalla y hace lo que pides.</string>
+    <string name="accessibility_settings">Ajustes de accesibilidad</string>
+    <string name="turn_on_skyfall">Activar Skyfall</string>
+    <string name="model_cpu">CPU</string>
+    <string name="model_gpu">GPU</string>
+    <string name="model_cpu_note">La CPU es la opción habitual. La GPU puede leer mal los números; prueba el autotest de abajo antes de fiarte.</string>
+    <string name="phase_ready">Listo</string>
+    <string name="phase_starting">Arrancando</string>
+    <string name="phase_missing">Aún no está en el teléfono</string>
+    <string name="phase_failed">No se pudo iniciar</string>
+    <string name="download_model">Descargar modelo</string>
+    <string name="import_model">Importar desde un archivo</string>
+    <string name="vision_body">Se usa cuando la pantalla no se lee bien como texto, o cuando preguntas por una foto. La clave se queda en el teléfono.</string>
+    <string name="provider_gemini">Gemini</string>
+    <string name="provider_openai">Compatible con OpenAI</string>
+    <string name="api_key">Clave de API</string>
+    <string name="model_gemini_hint">Modelo (por defecto gemini-2.5-flash)</string>
+    <string name="model_openai_hint">Modelo (por defecto gpt-4o-mini)</string>
+    <string name="base_url">URL base</string>
+    <string name="check_updates">Buscar actualizaciones</string>
+    <string name="checking_updates">Buscando actualizaciones.</string>
+    <string name="five_commands">Cinco órdenes</string>
+    <string name="five_note">Cada paso rápido debería terminar en menos de 2 segundos.</string>
+    <string name="run">Ejecutar</string>
+    <string name="run_all">Ejecutar las cinco</string>
+    <string name="self_test">Autotest JSON</string>
+    <string name="self_test_note">Cinco peticiones de herramientas con la CPU o la GPU actual.</string>
+    <string name="run_self_test">Ejecutar autotest JSON</string>
+    <string name="log">Registro</string>
+    <string name="copy_json">Copiar JSON</string>
+    <string name="no_commands">Aún no hay órdenes.</string>
+    <string name="pass_label">bien</string>
+    <string name="fail_label">mal</string>
+    <string name="not_judged">sin evaluar</string>
+
+    <string name="pill_ready">En el dispositivo</string>
+    <string name="pill_listening">Escuchando</string>
+    <string name="pill_working">Trabajando</string>
+    <string name="pill_confirm">Confirmar</string>
+    <string name="pill_stopping">Parando</string>
+    <string name="pill_speech">Voz</string>
+    <string name="pill_checking">Comprobando</string>
+    <string name="pill_stop">Detener</string>
+    <string name="pill_cancel">Cancelar</string>
+    <string name="pill_hide">Ocultar Skyfall</string>
+</resources>

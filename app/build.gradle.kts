@@ -42,12 +42,30 @@ private val releaseSigning: ReleaseSigning? = run {
     }
 }
 
-private fun envInt(name: String, default: Int): Int {
-    val raw = envText(name)
-    if (raw.isEmpty()) return default
-    val value = raw.toIntOrNull() ?: error("$name must be an integer")
-    if (value < 1 || value > 2_100_000_000) error("$name must be from 1 to 2100000000")
-    return value
+private fun gitRevCount(rev: String): Int? {
+    val process = ProcessBuilder("git", "rev-list", "--count", rev)
+        .directory(rootProject.projectDir)
+        .redirectError(ProcessBuilder.Redirect.DISCARD)
+        .start()
+    val text = process.inputStream.bufferedReader().readText().trim()
+    if (process.waitFor() != 0) return null
+    return text.toIntOrNull()
+}
+
+// CI passes SKYFALL_VERSION_CODE from `git rev-list --count HEAD` on the built
+// commit (full history). A local build on a feature branch uses origin/main + 1,
+// which is the count of the squash-merge commit on main.
+private fun skyfallVersionCode(): Int {
+    val fromEnv = envText("SKYFALL_VERSION_CODE")
+    val code = if (fromEnv.isNotEmpty()) {
+        fromEnv.toIntOrNull() ?: error("SKYFALL_VERSION_CODE must be an integer")
+    } else {
+        val head = gitRevCount("HEAD") ?: error("git rev-list --count HEAD failed")
+        val main = gitRevCount("origin/main")
+        if (main != null && head != main) main + 1 else head
+    }
+    if (code <= 1 || code > 2_100_000_000) error("versionCode $code must be greater than 1")
+    return code
 }
 
 android {
@@ -58,8 +76,8 @@ android {
         applicationId = "dev.skyfall"
         minSdk = 30
         targetSdk = 35
-        versionCode = envInt("SKYFALL_VERSION_CODE", 1)
-        versionName = envText("SKYFALL_VERSION_NAME").ifEmpty { "0.1.0" }
+        versionCode = skyfallVersionCode()
+        versionName = envText("SKYFALL_VERSION_NAME").ifEmpty { "0.1.${skyfallVersionCode()}" }
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -97,6 +115,15 @@ android {
         compose = true
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            if (providers.gradleProperty("uiShots").orNull != "true") {
+                it.filter.excludeTestsMatching("dev.skyfall.ui.UiShots")
+            }
+        }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -125,4 +152,8 @@ dependencies {
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    implementation("androidx.compose.ui:ui-tooling-preview")
 }
