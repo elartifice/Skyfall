@@ -1,5 +1,6 @@
 package dev.skyfall
 
+import dev.skyfall.agent.SkyfallAgent
 import dev.skyfall.core.Paths
 import dev.skyfall.core.PillChrome
 import dev.skyfall.core.SettingsIntents
@@ -60,10 +61,12 @@ class PresentationTest {
     @Test
     fun pillHidesTheIdleBackendAndTheListenHint() {
         assertEquals("ready", PillChrome.chipKey("Idle"))
-        assertEquals("working", PillChrome.chipKey("Gemma 4 E2B"))
+        assertEquals("working", PillChrome.chipKey(SkyfallAgent.WORKING))
+        assertEquals("confirm", PillChrome.chipKey(SkyfallAgent.CONFIRM))
+        assertEquals("checking", PillChrome.chipKey("Model benchmark"))
         assertFalse(PillChrome.showSubtitle("Idle", "CPU", "hint"))
         assertFalse(PillChrome.showSubtitle("Listening", "hint", "hint"))
-        assertTrue(PillChrome.showSubtitle("Fast path", "openApp(Clock)", "hint"))
+        assertTrue(PillChrome.showSubtitle(SkyfallAgent.WORKING, "Open Clock", "hint"))
         assertEquals(Paths.FAST, "fast-path")
     }
 

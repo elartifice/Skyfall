@@ -1,0 +1,27 @@
+# WhatsApp, one chat, nothing typed yet. With an empty field WhatsApp shows a
+# microphone where Send will be. The person and the messages are made up.
+# Written by hand from the app's layout, not recorded on a phone.
+package com.whatsapp
+app WhatsApp
+size 1344x2992
+keyboard up
+
+FrameLayout [0,0,1344,2992]
+  ImageButton #com.whatsapp:id/back click desc="Navigate up" [0,150,140,290]
+  LinearLayout #com.whatsapp:id/conversation_contact click [140,150,760,290]
+    TextView #com.whatsapp:id/conversation_contact_name "Marc" [300,165,740,230]
+    TextView #com.whatsapp:id/conversation_contact_status "online" [300,232,740,280]
+  ImageButton click desc="Video call" [820,160,940,280]
+  ImageButton click desc="Voice call" [960,160,1080,280]
+  ImageButton click desc="More options" [1200,160,1320,280]
+  ListView #android:id/list scroll [0,300,1344,1620]
+    TextView "Today" [580,330,764,390]
+    TextView #com.whatsapp:id/message_text "Are we still on for Saturday?" [40,430,820,500]
+    TextView #com.whatsapp:id/date "12:39" [700,505,820,545]
+    TextView #com.whatsapp:id/message_text "Yes! 10 at the usual place" [540,600,1304,670]
+    TextView #com.whatsapp:id/date "12:41" [1180,675,1304,715]
+  ImageButton #com.whatsapp:id/emoji_picker_btn click desc="Emoji" [40,1650,160,1770]
+  EditText #com.whatsapp:id/entry click edit focused "Message" [170,1650,860,1770]
+  ImageButton #com.whatsapp:id/input_attach_button click desc="Attach" [870,1650,990,1770]
+  ImageButton #com.whatsapp:id/camera_btn click desc="Camera" [1000,1650,1120,1770]
+  ImageButton #com.whatsapp:id/voice_note_btn click desc="Voice message" [1160,1640,1304,1784]

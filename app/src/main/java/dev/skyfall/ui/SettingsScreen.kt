@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.dp
 import dev.skyfall.R
 import dev.skyfall.core.CommandRun
 import dev.skyfall.core.EvalCommand
-import dev.skyfall.core.SelfTestResult
+import dev.skyfall.core.BenchResult
+import dev.skyfall.core.ModelBench
+import dev.skyfall.core.StepPhrase
 import dev.skyfall.core.StandardEval
 import dev.skyfall.model.ModelStatus
 import dev.skyfall.model.ModelTransfer
@@ -67,7 +69,7 @@ fun SettingsScreen(
     update: UpdateDraft,
     busy: Boolean,
     runs: List<CommandRun>,
-    selfTest: List<SelfTestResult>,
+    bench: List<BenchResult>,
     note: String,
     onBack: () -> Unit,
     onAccess: () -> Unit,
@@ -79,7 +81,7 @@ fun SettingsScreen(
     onStartUpdate: () -> Unit,
     onRun: (EvalCommand) -> Unit,
     onRunAll: () -> Unit,
-    onSelfTest: () -> Unit,
+    onModelBench: () -> Unit,
     onExport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -177,19 +179,22 @@ fun SettingsScreen(
             }
             Button(onClick = onRunAll, enabled = !busy, shape = RoundedCornerShape(14.dp)) { Text(stringResource(R.string.run_all)) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Text(stringResource(R.string.self_test), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.self_test_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = onSelfTest, enabled = !busy, shape = RoundedCornerShape(14.dp)) { Text(stringResource(R.string.run_self_test)) }
-            selfTest.forEach { result ->
+            Text(stringResource(R.string.model_bench), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.model_bench_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(onClick = onModelBench, enabled = !busy, shape = RoundedCornerShape(14.dp)) { Text(stringResource(R.string.run_model_bench)) }
+            if (bench.isNotEmpty()) {
+                Text(ModelBench.verdict(bench), style = MaterialTheme.typography.bodyMedium)
+            }
+            bench.forEach { result ->
                 Text(
-                    "${result.backend}  ${result.id}  json=${result.jsonValid}  pass=${result.pass}  ttft=${result.ttftMs}ms  total=${result.totalMs}ms  ${result.detail}",
+                    "${if (result.pass) "pass" else "FAIL"}  ${result.caseId}  ${StepPhrase.duration(result.totalMs)}  ${result.action}  ${result.detail}",
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Text(stringResource(R.string.log), style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = onExport, enabled = runs.isNotEmpty() || selfTest.isNotEmpty(), shape = RoundedCornerShape(14.dp)) {
+            OutlinedButton(onClick = onExport, enabled = runs.isNotEmpty() || bench.isNotEmpty(), shape = RoundedCornerShape(14.dp)) {
                 Text(stringResource(R.string.copy_json))
             }
             if (note.isNotBlank()) {
@@ -202,7 +207,7 @@ fun SettingsScreen(
                 Text("${run.utterance}  ·  ${passLabel(run.pass)}", style = MaterialTheme.typography.titleSmall)
                 run.steps.forEach { step ->
                     Text(
-                        "#${step.step}  ${step.path}  ${step.action}  ttft=${step.ttftMs}ms  total=${step.totalMs}ms  pass=${step.pass}  ${step.detail}",
+                        "#${step.step}  ${step.path}  ${step.action}  wait=${step.waitMs}ms  ttft=${step.ttftMs}ms  total=${step.totalMs}ms  pass=${step.pass}  ${step.detail}",
                         fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.bodySmall,
                     )

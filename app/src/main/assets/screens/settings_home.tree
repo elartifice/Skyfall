@@ -1,0 +1,36 @@
+# Android Settings, the first page.
+# Written by hand from the app's layout, not recorded on a phone.
+package com.android.settings
+app Settings
+size 1344x2992
+keyboard hidden
+
+FrameLayout [0,0,1344,2992]
+  TextView "Settings" [56,180,520,300]
+  LinearLayout #com.android.settings:id/search_action_bar click [40,340,1304,480]
+    TextView "Search Settings" [160,380,700,440]
+  RecyclerView #com.android.settings:id/recycler_view scroll [0,520,1344,2992]
+    LinearLayout click [0,520,1344,760]
+      TextView #android:id/title "Network & internet" [200,560,1100,630]
+      TextView #android:id/summary "Mobile, Wi‑Fi, hotspot" [200,640,1100,700]
+    LinearLayout click [0,760,1344,1000]
+      TextView #android:id/title "Connected devices" [200,800,1100,870]
+      TextView #android:id/summary "Bluetooth, pairing" [200,880,1100,940]
+    LinearLayout click [0,1000,1344,1240]
+      TextView #android:id/title "Apps" [200,1040,1100,1110]
+      TextView #android:id/summary "Assistant, recent apps, default apps" [200,1120,1100,1180]
+    LinearLayout click [0,1240,1344,1480]
+      TextView #android:id/title "Notifications" [200,1280,1100,1350]
+      TextView #android:id/summary "Notification history, conversations" [200,1360,1100,1420]
+    LinearLayout click [0,1480,1344,1720]
+      TextView #android:id/title "Battery" [200,1520,1100,1590]
+      TextView #android:id/summary "64% - About 19 hr left" [200,1600,1100,1660]
+    LinearLayout click [0,1720,1344,1960]
+      TextView #android:id/title "Storage" [200,1760,1100,1830]
+      TextView #android:id/summary "61% used - 99 GB free" [200,1840,1100,1900]
+    LinearLayout click [0,1960,1344,2200]
+      TextView #android:id/title "Sound & vibration" [200,2000,1100,2070]
+      TextView #android:id/summary "Volume, haptics, Do Not Disturb" [200,2080,1100,2140]
+    LinearLayout click [0,2200,1344,2440]
+      TextView #android:id/title "Display & touch" [200,2240,1100,2310]
+      TextView #android:id/summary "Dark theme, font size, touch" [200,2320,1100,2380]

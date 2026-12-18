@@ -1,134 +1,238 @@
 package dev.skyfall.agent
 
 import dev.skyfall.core.AgentAction
-import dev.skyfall.core.AgentModelBackend
 import dev.skyfall.core.AnswerText
+import dev.skyfall.core.AppEntry
+import dev.skyfall.core.AppIndex
+import dev.skyfall.core.CommandParser
+import dev.skyfall.core.Control
+import dev.skyfall.core.Decision
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
-import dev.skyfall.core.FastPath
-import dev.skyfall.core.ModelResponse
+import dev.skyfall.core.Grounding
+import dev.skyfall.core.Intent
+import dev.skyfall.core.ModelFormat
+import dev.skyfall.core.ModelOutput
 import dev.skyfall.core.Paths
 import dev.skyfall.core.RawLog
-import dev.skyfall.core.RouterPrompt
+import dev.skyfall.core.Resolver
 import dev.skyfall.core.RunSignals
+import dev.skyfall.core.Screen
+import dev.skyfall.core.ScreenSummary
 import dev.skyfall.core.StandardEval
+import dev.skyfall.core.Step
 import dev.skyfall.core.StepLog
-import dev.skyfall.core.ToolCallParser
-import dev.skyfall.core.UiNode
+import dev.skyfall.core.StepRequest
+import dev.skyfall.core.TextModel
+import dev.skyfall.core.TreeSelectFormat
 import dev.skyfall.core.UiTreeCompactor
 import dev.skyfall.core.VisionFallback
+import dev.skyfall.core.Words
 import dev.skyfall.core.WriteActionSafeguard
 import kotlinx.coroutines.delay
 
+/**
+ * Runs one utterance as a plan of steps. Each step is a small loop:
+ *
+ *     observe the screen
+ *     resolve the step on it, without a model    (fast path)
+ *     if it is not there yet, wait for the last action to land and look again
+ *     only then ask the model to pick an element
+ *     hold a write action for the cancel window, act, let the screen settle
+ *
+ * The model is the fallback for the step, never for the whole command, and
+ * whatever it answers is checked against the screen before anything is shown
+ * or tapped.
+ */
 class SkyfallAgent(
     private val port: DevicePort,
-    private val model: AgentModelBackend,
+    private val model: TextModel,
     private val vision: VisionFallback,
     private val signals: RunSignals,
-    private val settle: Boolean = true,
+    private val format: ModelFormat = TreeSelectFormat,
+    private val pace: Pace = Pace(),
 ) {
+    /**
+     * How patient the agent is with the phone. [polls] looks, [pollMs] apart,
+     * for a step's target to appear after the previous action (about 4 s), and
+     * [settlePolls] looks for the screen to react to an action at all.
+     */
+    data class Pace(val polls: Int = 32, val pollMs: Long = 125, val settlePolls: Int = 6) {
+        companion object {
+            /** For tests: the same loops with no sleeping. */
+            val NONE = Pace(polls = 6, pollMs = 0, settlePolls = 0)
+        }
+    }
+
     suspend fun run(utterance: String): List<StepLog> {
         val command = utterance.trim()
         if (command.isEmpty()) return emptyList()
-        val clauses = FastPath.splitClauses(command)
-        val steps = ArrayList<StepLog>()
-        for ((index, clause) in clauses.withIndex()) {
+        val apps = port.apps()
+        val plan = CommandParser.parse(command) { name -> AppIndex.find(name, apps)?.exact == true }
+        val logs = ArrayList<StepLog>()
+        var previous: Step? = null
+        for (step in plan) {
             if (signals.stopped()) break
-            val nodes = port.captureTree()
-            val fast = FastPath.match(clause, nodes)
-            val attempted = if (fast != null) {
-                signals.overlay("Fast path", fast.display(), null)
-                act(command, steps.size + 1, Paths.FAST, fast, nodes, ttftMs = 0, modelMs = 0)
-            } else {
-                null
-            }
-            // A fast-path miss (no app, no node, click failed) is not the end of the step.
-            // Cancel and an explicit stop stay as the user left them.
-            val step = if (attempted == null || missed(attempted)) {
-                routeWithModel(command, clause, nodes, steps.size + 1)
-            } else {
-                attempted
-            }
-            steps += step
-            if (!step.executed) break
-            if (settle && step.tool == "openApp" && index < clauses.lastIndex) {
-                awaitNextClause(clauses[index + 1])
-            }
+            val ran = runStep(command, step, previous, logs.size + 1, apps)
+            logs += ran
+            if (ran.lastOrNull()?.executed != true) break
+            previous = step
         }
-        return steps
+        return logs
     }
 
-    private suspend fun awaitNextClause(nextClause: String) {
-        val deadline = System.currentTimeMillis() + StandardEval.FAST_PATH_BUDGET_MS
-        while (System.currentTimeMillis() < deadline) {
-            if (signals.stopped()) return
-            if (FastPath.match(nextClause, port.captureTree()) != null) return
-            delay(150)
-        }
-    }
-
-    private suspend fun routeWithModel(
+    private suspend fun runStep(
         command: String,
-        clause: String,
-        nodes: List<UiNode>,
-        stepIndex: Int,
-    ): StepLog {
-        val question = FastPath.isScreenQuestion(clause)
-        if (vision.configured && FastPath.needsPixels(clause, nodes)) {
-            return askVision(command, clause, nodes, stepIndex)
+        step: Step,
+        previous: Step?,
+        index: Int,
+        apps: List<AppEntry>,
+    ): List<StepLog> {
+        val out = ArrayList<StepLog>()
+        val waitStart = System.nanoTime()
+        var screen = port.observe()
+        var action = Resolver.resolve(step.intent, screen, apps)
+        if (action == null && previous != null && canAppear(step.intent)) {
+            // The previous action is still landing. An app that was just launched gets twice as long.
+            val polls = if (previous.intent is Intent.Launch || previous.intent is Intent.Open) pace.polls * 2 else pace.polls
+            var poll = 0
+            while (action == null && poll < polls && !signals.stopped()) {
+                poll++
+                if (poll == pace.polls / 3) pressAgain(command, previous, index, screen, apps)?.let { out += it }
+                delay(pace.pollMs)
+                screen = port.observe()
+                action = Resolver.resolve(step.intent, screen, apps)
+            }
+        }
+        val waitMs = elapsedMs(waitStart)
+        when {
+            action != null -> out += act(command, index + out.size, Paths.FAST, action, screen, waitMs)
+            signals.stopped() -> out += failed(command, index + out.size, Paths.FAST, "stopped", screen, waitMs)
+            else -> out += viaModel(command, step, index + out.size, screen, waitMs)
+        }
+        return out
+    }
+
+    /**
+     * Some controls take two presses: X's compose button opens a small menu
+     * before it opens the editor. If the next step still has nothing to act on
+     * and the same control is still there, press it once more. A control that
+     * sends or deletes is never pressed twice.
+     */
+    private suspend fun pressAgain(
+        command: String,
+        previous: Step,
+        index: Int,
+        screen: Screen,
+        apps: List<AppEntry>,
+    ): StepLog? {
+        val intent = previous.intent as? Intent.Press ?: return null
+        if (intent.control == Control.SEND) return null
+        val again = Resolver.resolve(intent, screen, apps) as? AgentAction.Tap ?: return null
+        if (screen.node(again.nodeId)?.let { WriteActionSafeguard.commits(it) } != false) return null
+        return act(command, index, Paths.FAST, again, screen)
+    }
+
+    private suspend fun viaModel(
+        command: String,
+        step: Step,
+        index: Int,
+        first: Screen,
+        waitMs: Long,
+    ): List<StepLog> {
+        val intent = step.intent
+        // A model once typed the words "send message" into the chat. Sending is never improvised.
+        if (intent is Intent.Press && intent.control == Control.SEND) {
+            return listOf(failed(command, index, Paths.FAST, "no send button on this screen", first, waitMs))
+        }
+        val question = intent is Intent.Ask
+        if (question && vision.configured && ScreenSummary.needsPixels(step.clause, first)) {
+            return listOf(askVision(command, step.clause, first, index))
         }
         if (!model.ready) {
-            if (question && vision.configured) return askVision(command, clause, nodes, stepIndex)
-            return failed(command, stepIndex, Paths.GEMMA, "model not ready")
+            if (question) return listOf(answerWithoutModel(command, step.clause, first, index, "model not ready"))
+            return listOf(failed(command, index, model.id, "model not ready", first, waitMs))
         }
-        signals.overlay("Gemma 4 E2B", clause, null)
-        val response = model.complete(
-            RouterPrompt.system,
-            RouterPrompt.user(clause, UiTreeCompactor.serialize(nodes)),
-        )
-        if (signals.stopped()) return failed(command, stepIndex, Paths.GEMMA, "stopped", response)
-        val action = actionFrom(response, clause)
-        if (action == null) {
-            if (question && vision.configured) return askVision(command, clause, nodes, stepIndex)
-            return failed(
-                command,
-                stepIndex,
-                Paths.GEMMA,
-                RawLog.withRaw(response.error ?: "no tool call", response.text),
-                response,
-            )
+        val logs = ArrayList<StepLog>()
+        val history = ArrayList<String>()
+        var screen = first
+        val turns = if (intent is Intent.Unknown) MAX_MODEL_ACTIONS else 1
+        for (turn in 0 until turns) {
+            signals.overlay(WORKING, step.clause, null)
+            val shot = if (format.wantsScreenshot) port.screenshot() else null
+            val output = model.generate(format.prompt(StepRequest(step.clause, screen, history), shot))
+            val at = index + logs.size
+            if (signals.stopped()) return logs + failed(command, at, model.id, "stopped", screen, waitMs, output)
+            val decision = if (output.error != null) Decision.Invalid(output.error) else format.parse(output.text, screen)
+            val problem = when (decision) {
+                Decision.Done -> {
+                    if (logs.isEmpty()) logs += failed(command, at, model.id, "the model found nothing to do", screen, waitMs, output)
+                    return logs
+                }
+                is Decision.Invalid -> decision.reason
+                is Decision.Act -> objection(decision.action, step, screen)
+            }
+            if (problem != null) {
+                if (question) return logs + answerWithoutModel(command, step.clause, screen, at, problem, output)
+                return logs + failed(command, at, model.id, RawLog.withRaw(problem, output.text), screen, waitMs, output)
+            }
+            var action = (decision as Decision.Act).action
+            // The model chose the field. The words are typed exactly as they were said.
+            if (intent is Intent.Type && intent.literal && action is AgentAction.Type) action = action.copy(text = intent.text)
+            val log = act(command, at, model.id, action, screen, if (turn == 0) waitMs else 0, output)
+            logs += log
+            if (!log.executed || action is AgentAction.Answer) return logs
+            history += say(action, screen)
+            screen = port.observe()
         }
-        return act(command, stepIndex, Paths.GEMMA, action, nodes, response.ttftMs, response.totalMs)
+        return logs
     }
 
-    private fun missed(step: StepLog): Boolean =
-        !step.executed && step.detail != "cancelled" && step.detail != "stopped"
-
-    private fun actionFrom(response: ModelResponse, clause: String): AgentAction? {
-        val question = FastPath.isScreenQuestion(clause)
-        for (call in response.calls) {
-            val action = ToolCallParser.toAction(call)
-            if (action is AgentAction.Answer && AnswerText.isEcho(action.text, clause)) continue
-            return action
+    /** Why a parsed model action must not run, or null when it may. */
+    private fun objection(action: AgentAction, step: Step, screen: Screen): String? = when (action) {
+        is AgentAction.Answer -> when {
+            step.intent !is Intent.Ask && step.intent !is Intent.Unknown -> "answered instead of acting"
+            AnswerText.isEcho(action.text, step.clause) -> "repeated the question"
+            else -> Grounding.unsupported(action.text, screen).takeIf { it.isNotEmpty() }
+                ?.let { "not on the screen: ${it.joinToString()}" }
         }
-        if (!question || response.error != null) return null
-        val text = AnswerText.fromModel(response.text, clause) ?: return null
-        return AgentAction.Answer(text)
+        is AgentAction.Tap -> if (screen.node(action.nodeId) == null) "node ${action.nodeId} is not on the screen" else null
+        is AgentAction.Type -> when (screen.node(action.nodeId)?.editable) {
+            null -> "node ${action.nodeId} is not on the screen"
+            false -> "node ${action.nodeId} is not a field"
+            // A model chooses where the words go. The words themselves are the user's.
+            true -> if (Words.norm(step.clause).contains(Words.norm(action.text))) null else "typed words that were not said"
+        }
+        else -> null
     }
 
-    private suspend fun askVision(
+    /**
+     * A question the model could not answer from the screen. Ask the vision
+     * model if there is one; otherwise read the screen out as it is, which is
+     * less than an answer but is never wrong.
+     */
+    private suspend fun answerWithoutModel(
         command: String,
         clause: String,
-        nodes: List<UiNode>,
-        stepIndex: Int,
+        screen: Screen,
+        index: Int,
+        reason: String,
+        output: ModelOutput? = null,
     ): StepLog {
-        signals.overlay("Vision fallback", clause, null)
-        val answer = vision.ask(clause, UiTreeCompactor.serialize(nodes))
+        if (vision.configured) return askVision(command, clause, screen, index)
+        val summary = ScreenSummary.describe(screen)
+            ?: return failed(command, index, model.id, RawLog.withRaw(reason, output?.text.orEmpty()), screen, 0, output)
+        return act(command, index, Paths.FAST, AgentAction.Answer(summary), screen).copy(raw = output?.text.orEmpty())
+    }
+
+    private suspend fun askVision(command: String, clause: String, screen: Screen, index: Int): StepLog {
+        signals.overlay(WORKING, clause, null)
+        val answer = vision.ask(clause, UiTreeCompactor.serialize(screen))
         val text = answer.text.trim()
         val ok = answer.error == null && text.isNotBlank()
         return StepLog(
             command = command,
-            step = stepIndex,
+            step = index,
             path = Paths.VLM,
             action = if (ok) AgentAction.Answer(text).display() else "answer()",
             tool = "answer",
@@ -138,98 +242,134 @@ class SkyfallAgent(
             executed = ok,
             pass = ok,
             detail = answer.error ?: text,
+            screen = screen,
         )
     }
 
     private suspend fun act(
         command: String,
-        stepIndex: Int,
+        index: Int,
         path: String,
         action: AgentAction,
-        nodes: List<UiNode>,
-        ttftMs: Long,
-        modelMs: Long,
+        screen: Screen,
+        waitMs: Long = 0,
+        output: ModelOutput? = null,
     ): StepLog {
         val started = System.nanoTime()
-        if (WriteActionSafeguard.requiresConfirm(action, nodes)) {
-            signals.overlay("Confirm", action.display(), 5)
-            val allowed = signals.confirm(action)
-            if (!allowed || signals.stopped()) {
-                return step(
-                    command, stepIndex, path, action, ttftMs, modelMs, started,
-                    ExecResult(false, "cancelled"),
-                )
-            }
+        var heldMs = 0L
+        fun done(result: ExecResult) =
+            log(command, index, path, action, screen, waitMs, output, elapsedMs(started) - heldMs, result)
+
+        if (WriteActionSafeguard.requiresConfirm(action, screen)) {
+            val preview = WriteActionSafeguard.preview(action, screen)
+            signals.overlay(CONFIRM, preview, (WriteActionSafeguard.HOLD_MS / 1000).toInt())
+            val holdStart = System.nanoTime()
+            val allowed = signals.confirm(action, preview)
+            heldMs = elapsedMs(holdStart)
+            if (!allowed || signals.stopped()) return done(ExecResult(false, "cancelled"))
         }
-        if (signals.stopped()) {
-            return step(
-                command, stepIndex, path, action, ttftMs, modelMs, started,
-                ExecResult(false, "stopped"),
-            )
-        }
+        if (signals.stopped()) return done(ExecResult(false, "stopped"))
         val result = if (action is AgentAction.Answer) {
             ExecResult(action.text.isNotBlank(), action.text)
         } else {
-            signals.overlay(titleFor(path), action.display(), null)
-            port.execute(action, nodes)
+            signals.overlay(WORKING, say(action, screen), null)
+            port.execute(action, screen)
         }
-        return step(command, stepIndex, path, action, ttftMs, modelMs, started, result)
+        val finished = done(result)
+        if (result.ok && action !is AgentAction.Answer) settle(screen)
+        return finished
     }
 
-    private fun step(
+    /** Returns as soon as the screen differs from [before], so the next step does not read the old one. */
+    private suspend fun settle(before: Screen) {
+        val was = signature(before)
+        repeat(pace.settlePolls) {
+            delay(pace.pollMs)
+            if (signals.stopped() || signature(port.observe()) != was) return
+        }
+    }
+
+    private fun signature(screen: Screen): String = buildString {
+        append(screen.packageName).append(screen.keyboardUp)
+        screen.nodes.forEach { append('|').append(it.label).append(it.selected).append(it.focused) }
+    }
+
+    private fun log(
         command: String,
-        stepIndex: Int,
+        index: Int,
         path: String,
         action: AgentAction,
-        ttftMs: Long,
-        modelMs: Long,
-        started: Long,
+        screen: Screen,
+        waitMs: Long,
+        output: ModelOutput?,
+        actMs: Long,
         result: ExecResult,
     ): StepLog {
-        val total = modelMs + ((System.nanoTime() - started) / 1_000_000L)
-        val pass = result.ok && (path != Paths.FAST || total < StandardEval.FAST_PATH_BUDGET_MS)
-        val detail = when {
-            action is AgentAction.Tap && result.ok -> result.detail.ifBlank { action.display() }
-            else -> result.detail.ifBlank { action.display() }
-        }
+        val total = (output?.totalMs ?: 0L) + actMs
         return StepLog(
             command = command,
-            step = stepIndex,
+            step = index,
             path = path,
             action = action.display(),
             tool = action.tool,
             args = action.args,
-            ttftMs = ttftMs,
+            ttftMs = output?.ttftMs ?: 0,
             totalMs = total,
             executed = result.ok,
-            pass = pass,
-            detail = detail,
+            pass = result.ok && (path != Paths.FAST || total < StandardEval.FAST_PATH_BUDGET_MS),
+            detail = result.detail.ifBlank { action.display() },
+            waitMs = waitMs,
+            raw = output?.text.orEmpty(),
+            screen = screen,
         )
     }
 
     private fun failed(
         command: String,
-        stepIndex: Int,
+        index: Int,
         path: String,
         detail: String,
-        response: ModelResponse? = null,
+        screen: Screen,
+        waitMs: Long,
+        output: ModelOutput? = null,
     ): StepLog = StepLog(
         command = command,
-        step = stepIndex,
+        step = index,
         path = path,
         action = "none",
         tool = "",
         args = emptyMap(),
-        ttftMs = response?.ttftMs ?: 0,
-        totalMs = response?.totalMs ?: 0,
+        ttftMs = output?.ttftMs ?: 0,
+        totalMs = output?.totalMs ?: 0,
         executed = false,
         pass = false,
         detail = detail,
+        waitMs = waitMs,
+        raw = output?.text.orEmpty(),
+        screen = screen,
     )
 
-    private fun titleFor(path: String): String = when (path) {
-        Paths.FAST -> "Fast path"
-        Paths.VLM -> "Vision fallback"
-        else -> "Gemma 4 E2B"
+    private fun canAppear(intent: Intent): Boolean =
+        intent is Intent.Open || intent is Intent.Tap || intent is Intent.Press || intent is Intent.Type
+
+    private fun elapsedMs(startNanos: Long): Long = (System.nanoTime() - startNanos) / 1_000_000L
+
+    companion object {
+        /** A goal the parser did not understand gets this many model actions before the agent stops. */
+        const val MAX_MODEL_ACTIONS = 3
+        const val WORKING = "Working"
+        const val CONFIRM = "Confirm"
+
+        /** An action in words, for the pill and for the model's "already done" line. */
+        fun say(action: AgentAction, screen: Screen): String = when (action) {
+            is AgentAction.Tap -> "Tap ${screen.node(action.nodeId)?.title.orEmpty().ifBlank { "#${action.nodeId}" }}"
+            is AgentAction.TapPoint -> "Tap at ${action.x}, ${action.y}"
+            is AgentAction.Type -> "Type “${action.text}”"
+            is AgentAction.Scroll -> "Scroll ${action.direction}"
+            AgentAction.Back -> "Go back"
+            is AgentAction.OpenApp -> "Open ${action.name}"
+            is AgentAction.OpenSettings -> "Open settings"
+            is AgentAction.Answer -> action.text
+        }
     }
 }

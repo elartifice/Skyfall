@@ -63,6 +63,16 @@ class SkyfallPrefs(context: Context) {
             prefs.edit().putLong(KEY_DOWNLOAD, value).commit()
         }
 
+    /**
+     * What to call the model file in the logs and the model benchmark. Blank means
+     * the default Gemma file. Set when another .litertlm file is imported.
+     */
+    var modelLabel: String
+        get() = prefs.getString(KEY_MODEL_LABEL, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_MODEL_LABEL, value.trim()).apply()
+        }
+
     fun resolvedModel(): String = vlmModel.ifBlank {
         if (vlmProvider == PROVIDER_OPENAI) DEFAULT_OPENAI_MODEL else DEFAULT_GEMINI_MODEL
     }
@@ -84,5 +94,6 @@ class SkyfallPrefs(context: Context) {
         private const val KEY_PILL_X = "pill_x"
         private const val KEY_PILL_Y = "pill_y"
         private const val KEY_ONBOARDING = "onboarding_done"
+        private const val KEY_MODEL_LABEL = "model_label"
     }
 }

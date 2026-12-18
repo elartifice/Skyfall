@@ -1,0 +1,17 @@
+# X, the editor for a new post, still empty.
+# Written by hand from the app's layout, not recorded on a phone.
+package com.twitter.android
+app X
+size 1344x2992
+keyboard up
+
+FrameLayout [0,0,1344,2992]
+  ImageButton click desc="Navigate up" [30,150,150,270]
+  Button #com.twitter.android:id/drafts click "Drafts" [820,160,1020,260]
+  Button #com.twitter.android:id/button_tweet click "Post" [1050,160,1304,260]
+  EditText #com.twitter.android:id/tweet_text click edit focused "What’s happening?" [200,330,1304,900]
+  Button #com.twitter.android:id/reply_context click "Everyone can reply" [40,1500,620,1590]
+  ImageButton click desc="Photos" [40,1640,160,1760]
+  ImageButton click desc="GIF" [180,1640,300,1760]
+  ImageButton click desc="Poll" [320,1640,440,1760]
+  ImageButton click desc="Location" [460,1640,580,1760]

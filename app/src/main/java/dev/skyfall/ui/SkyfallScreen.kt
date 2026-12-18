@@ -60,7 +60,7 @@ fun SkyfallScreen() {
     val status by runtime.modelStatus.collectAsState()
     val transfer by runtime.modelTransfer.collectAsState()
     val runs by runtime.runs.collectAsState()
-    val selfTest by runtime.selfTest.collectAsState()
+    val bench by runtime.bench.collectAsState()
     val busy by runtime.busy.collectAsState()
     val note by runtime.note.collectAsState()
     val listening by runtime.listening.collectAsState()
@@ -155,7 +155,7 @@ fun SkyfallScreen() {
                 update = updateDraft(updateState, updater.installedLabel()),
                 busy = busy,
                 runs = runs,
-                selfTest = selfTest,
+                bench = bench,
                 note = note,
                 onBack = { place = PLACE_CHAT },
                 onAccess = { runtime.openAccessibilitySettings() },
@@ -172,7 +172,7 @@ fun SkyfallScreen() {
                 onStartUpdate = { updater.startUpdate() },
                 onRun = { runtime.runUtterance(it.utterance, it.id) },
                 onRunAll = { runtime.runBenchmark() },
-                onSelfTest = { runtime.runSelfTest() },
+                onModelBench = { runtime.runModelBench() },
                 onExport = { runtime.exportLog() },
             )
             else -> ChatScreen(

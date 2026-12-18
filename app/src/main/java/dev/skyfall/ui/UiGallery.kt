@@ -172,7 +172,7 @@ internal fun GallerySettings(dark: Boolean) {
             update = sampleUpdate(),
             busy = false,
             runs = emptyList(),
-            selfTest = emptyList(),
+            bench = emptyList(),
             note = "",
             onBack = {},
             onAccess = {},
@@ -184,7 +184,7 @@ internal fun GallerySettings(dark: Boolean) {
             onStartUpdate = {},
             onRun = {},
             onRunAll = {},
-            onSelfTest = {},
+            onModelBench = {},
             onExport = {},
         )
     }

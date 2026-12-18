@@ -1,18 +1,20 @@
 package dev.skyfall.core
 
 /**
- * Knobs that keep Gemma 4 E2B inside a 12 GB phone and a 2 second fast path.
+ * Knobs that keep the on-device model inside a 12 GB phone.
  * The LiteRT backend reads these instead of hard-coding a second copy.
  */
 object RoutingConfig {
     const val DEFAULT_USE_GPU = false
     const val THINKING_ENABLED = false
     const val THINKING_TOKEN_BUDGET = 0
-    const val MAX_OUTPUT_TOKENS = 256
+    /** An action is one short line. Decode is the slow half on a phone CPU, so keep it short. */
+    const val MAX_OUTPUT_TOKENS = 64
     const val MAX_CONTEXT_TOKENS = 2048
-    const val SAMPLER_TOP_K = 8
-    const val SAMPLER_TOP_P = 0.9
-    const val SAMPLER_TEMPERATURE = 0.2
+    /** Greedy. Picking an element id is not a creative task, and the benchmark must repeat. */
+    const val SAMPLER_TOP_K = 1
+    const val SAMPLER_TOP_P = 1.0
+    const val SAMPLER_TEMPERATURE = 0.0
     const val SAMPLER_SEED = 7
     const val MODEL_FILE_NAME = "gemma-4-E2B-it.litertlm"
     /** Reject HTML error pages and truncated downloads. The real file is ~2.5 GB. */
@@ -21,8 +23,16 @@ object RoutingConfig {
 
 object Paths {
     const val FAST = "fast-path"
-    const val GEMMA = "gemma-4-e2b"
     const val VLM = "vlm-fallback"
+    /** Default model id. A step decided by a model is logged under that model's id. */
+    const val GEMMA = "gemma-4-e2b"
+}
+
+data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val centerX: Int get() = (left + right) / 2
+    val centerY: Int get() = (top + bottom) / 2
+    val area: Long get() = (right - left).coerceAtLeast(0).toLong() * (bottom - top).coerceAtLeast(0)
+    fun contains(x: Int, y: Int): Boolean = x in left until right && y in top until bottom
 }
 
 data class RawNode(
@@ -36,6 +46,12 @@ data class RawNode(
     val visible: Boolean = true,
     val packageName: String = "",
     val children: List<RawNode> = emptyList(),
+    val viewId: String = "",
+    val bounds: Bounds? = null,
+    val selected: Boolean = false,
+    val focused: Boolean = false,
+    /** Null when the node is not a switch or a checkbox. */
+    val checked: Boolean? = null,
 )
 
 data class UiNode(
@@ -48,6 +64,16 @@ data class UiNode(
     val scrollable: Boolean,
     val packageName: String = "",
     val sourceKey: Int = 0,
+    /**
+     * The separate texts behind [text]. A chat row is one clickable node whose
+     * children say "Marc", "12:41", "how are you"; the first part is the title.
+     */
+    val parts: List<String> = if (text.isBlank()) emptyList() else listOf(text),
+    val viewId: String = "",
+    val bounds: Bounds? = null,
+    val selected: Boolean = false,
+    val focused: Boolean = false,
+    val checked: Boolean? = null,
 ) {
     val label: String
         get() = when {
@@ -55,7 +81,54 @@ data class UiNode(
             contentDescription.isBlank() || contentDescription == text -> text
             else -> "$text / $contentDescription"
         }
+
+    /** What a person would call this element: its title, or its description. */
+    val title: String get() = parts.firstOrNull().orEmpty().ifBlank { contentDescription }
+
+    /** "send" for "com.whatsapp:id/send". Resource names do not change with the phone's language. */
+    val idName: String get() = viewId.substringAfterLast('/')
+
+    val role: String
+        get() = when {
+            editable -> "field"
+            checked != null -> "switch"
+            clickable && className.endsWith("Button") -> "button"
+            clickable -> "item"
+            scrollable -> "list"
+            else -> "text"
+        }
 }
+
+/** One look at the phone: the foreground app and its compacted tree. */
+data class Screen(
+    val nodes: List<UiNode>,
+    val packageName: String = "",
+    val appLabel: String = "",
+    val keyboardUp: Boolean = false,
+    val width: Int = 0,
+    val height: Int = 0,
+    /** Capture number. Node handles are only valid for the newest capture. */
+    val stamp: Long = 0,
+    /** The uncompacted tree, kept so a failed step can be exported as a replay fixture. */
+    val raw: RawNode? = null,
+) {
+    fun node(id: Int): UiNode? = nodes.firstOrNull { it.id == id }
+
+    /** The smallest tappable node under a screen point, for models that answer in coordinates. */
+    fun nodeAt(x: Int, y: Int): UiNode? = nodes
+        .filter { (it.clickable || it.editable) && it.bounds?.contains(x, y) == true }
+        .minByOrNull { it.bounds!!.area }
+
+    companion object {
+        val EMPTY = Screen(emptyList())
+    }
+}
+
+data class AppEntry(
+    val label: String,
+    val packageName: String,
+    val activityName: String = "",
+)
 
 sealed class AgentAction {
     abstract val tool: String
@@ -63,6 +136,7 @@ sealed class AgentAction {
 
     fun display(): String = when (this) {
         is Tap -> "tap($nodeId)"
+        is TapPoint -> "tapPoint($x, $y)"
         is Scroll -> "scroll($direction)"
         is Type -> "type($nodeId, $text)"
         is Back -> "back()"
@@ -74,6 +148,12 @@ sealed class AgentAction {
     data class Tap(val nodeId: Int) : AgentAction() {
         override val tool = "tap"
         override val args = mapOf("nodeId" to nodeId.toString())
+    }
+
+    /** A tap at screen pixels. Only for a coordinate model whose point is not on any node. */
+    data class TapPoint(val x: Int, val y: Int) : AgentAction() {
+        override val tool = "tap"
+        override val args = mapOf("x" to x.toString(), "y" to y.toString())
     }
 
     data class Scroll(val direction: String) : AgentAction() {
@@ -107,19 +187,6 @@ sealed class AgentAction {
     }
 }
 
-data class ParsedToolCall(
-    val name: String,
-    val arguments: Map<String, String>,
-)
-
-data class ParseOutcome(
-    val calls: List<ParsedToolCall>,
-    val syntaxOk: Boolean,
-    val error: String? = null,
-) {
-    val jsonValid: Boolean get() = syntaxOk && calls.isNotEmpty()
-}
-
 data class StepLog(
     val command: String,
     val step: Int,
@@ -132,18 +199,15 @@ data class StepLog(
     val executed: Boolean,
     val pass: Boolean,
     val detail: String,
+    /** Time spent waiting for the previous action to show up on screen. Not part of [totalMs]. */
+    val waitMs: Long = 0,
+    /** The model's exact output for this step, when a model decided it. */
+    val raw: String = "",
+    /** What the agent was looking at when it decided. */
+    val screen: Screen? = null,
 )
 
 data class ExecResult(val ok: Boolean, val detail: String)
-
-data class ModelResponse(
-    val text: String,
-    val calls: List<ParsedToolCall>,
-    val jsonValid: Boolean,
-    val ttftMs: Long,
-    val totalMs: Long,
-    val error: String? = null,
-)
 
 data class VisionAnswer(
     val text: String,
@@ -152,13 +216,46 @@ data class VisionAnswer(
 )
 
 interface DevicePort {
-    fun captureTree(): List<UiNode>
-    suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult
+    fun observe(): Screen
+    fun apps(): List<AppEntry>
+    suspend fun execute(action: AgentAction, screen: Screen): ExecResult
+    /** A JPEG of the screen, for a model that reads pixels. */
+    suspend fun screenshot(): ByteArray? = null
 }
 
-interface AgentModelBackend {
+/** One few-shot example, sent as a real user turn and a real model turn. */
+data class Shot(val user: String, val model: String)
+
+class ModelPrompt(
+    val system: String,
+    val shots: List<Shot>,
+    val user: String,
+    /** A regular expression the whole reply must match, for runtimes with constrained decoding. */
+    val grammar: String? = null,
+    val image: ByteArray? = null,
+)
+
+data class ModelOutput(
+    val text: String,
+    val ttftMs: Long,
+    val totalMs: Long,
+    val error: String? = null,
+    val promptTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val prefillTokensPerSec: Double = 0.0,
+    val decodeTokensPerSec: Double = 0.0,
+)
+
+/**
+ * The runtime seam: text (and optionally one image) in, text out. LiteRT-LM
+ * implements it today; llama.cpp or an NPU runtime would implement the same
+ * three members. What to say to a model and how to read its reply is a
+ * [ModelFormat], which knows nothing about runtimes.
+ */
+interface TextModel {
+    val id: String
     val ready: Boolean
-    suspend fun complete(system: String, user: String): ModelResponse
+    suspend fun generate(prompt: ModelPrompt): ModelOutput
 }
 
 interface VisionFallback {
@@ -174,6 +271,7 @@ object NoVision : VisionFallback {
 
 interface RunSignals {
     fun stopped(): Boolean
-    suspend fun confirm(action: AgentAction): Boolean
+    /** Holds a write action for the cancel window. [preview] says what is about to happen. */
+    suspend fun confirm(action: AgentAction, preview: String): Boolean
     fun overlay(title: String, subtitle: String, countdownSec: Int?)
 }

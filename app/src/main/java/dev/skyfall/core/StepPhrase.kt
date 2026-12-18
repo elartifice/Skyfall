@@ -84,11 +84,11 @@ object PillChrome {
     fun chipKey(title: String): String = when (title) {
         "Idle" -> "ready"
         "Listening" -> "listening"
-        "Fast path", "Gemma 4 E2B", "Vision fallback" -> "working"
+        "Working" -> "working"
         "Confirm" -> "confirm"
         "Stopping" -> "stopping"
         "Speech" -> "speech"
-        "JSON self-test" -> "checking"
+        "Model benchmark" -> "checking"
         else -> "raw"
     }
 

@@ -12,25 +12,33 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.skyfall.access.SkyfallAccessibilityService
 import dev.skyfall.agent.SkyfallAgent
 import dev.skyfall.core.AgentAction
+import dev.skyfall.core.AppEntry
+import dev.skyfall.core.BenchResult
 import dev.skyfall.core.CommandRun
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
-import dev.skyfall.core.JsonSelfTest
 import dev.skyfall.core.LogExport
-import dev.skyfall.core.RouterPrompt
+import dev.skyfall.core.ModelBench
+import dev.skyfall.core.Paths
+import dev.skyfall.core.RunSignals
+import dev.skyfall.core.Screen
 import dev.skyfall.core.StandardEval
 import dev.skyfall.core.StepLog
+import dev.skyfall.core.StepRequest
 import dev.skyfall.core.TranscriptHold
+import dev.skyfall.core.TreeSelectFormat
+import dev.skyfall.core.TreeText
 import dev.skyfall.core.VoiceLevel
-import dev.skyfall.core.UiNode
 import dev.skyfall.core.VisionAnswer
 import dev.skyfall.core.VisionFallback
+import dev.skyfall.core.WriteActionSafeguard
 import dev.skyfall.model.HttpVisionFallback
 import dev.skyfall.model.LiteRtLmBackend
 import dev.skyfall.model.ModelDownloader
@@ -73,7 +81,13 @@ class SkyfallRuntime(context: Context) {
     val modelStatus: StateFlow<ModelStatus> = backend.status
     private val httpVision = HttpVisionFallback(prefs)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val downloader = ModelDownloader(app, prefs, scope, onInstalled = { backend.warm() })
+    /** The name of the file being installed. Blank for the default download. */
+    private var incomingLabel = ""
+    private val downloader = ModelDownloader(app, prefs, scope, onInstalled = {
+        prefs.modelLabel = incomingLabel
+        // reload, not warm: an engine that is already open would keep serving the old file.
+        backend.reload()
+    })
     val modelTransfer: StateFlow<ModelTransfer> = downloader.transfer
     private val stop = AtomicBoolean(false)
     private val cancelTick = AtomicInteger(0)
@@ -88,8 +102,8 @@ class SkyfallRuntime(context: Context) {
     private val _runs = MutableStateFlow<List<CommandRun>>(emptyList())
     val runs: StateFlow<List<CommandRun>> = _runs
 
-    private val _selfTest = MutableStateFlow<List<dev.skyfall.core.SelfTestResult>>(emptyList())
-    val selfTest: StateFlow<List<dev.skyfall.core.SelfTestResult>> = _selfTest
+    private val _bench = MutableStateFlow<List<BenchResult>>(emptyList())
+    val bench: StateFlow<List<BenchResult>> = _bench
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
@@ -157,7 +171,6 @@ class SkyfallRuntime(context: Context) {
         model = backend,
         vision = DeviceVision(),
         signals = Signals(),
-        settle = true,
     )
 
     fun start() {
@@ -165,9 +178,22 @@ class SkyfallRuntime(context: Context) {
         downloader.resume()
     }
 
-    fun downloadModel() = downloader.download()
+    fun downloadModel() {
+        incomingLabel = ""
+        downloader.download()
+    }
 
-    fun importModel(uri: Uri) = downloader.import(uri)
+    /** Any .litertlm file goes in the one model slot. Its name labels the logs and the model benchmark. */
+    fun importModel(uri: Uri) {
+        incomingLabel = displayName(uri).substringBeforeLast('.').lowercase()
+        downloader.import(uri)
+    }
+
+    private fun displayName(uri: Uri): String = runCatching {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull().orEmpty()
 
     fun attachService(connected: SkyfallAccessibilityService) {
         service = connected
@@ -350,16 +376,7 @@ class SkyfallRuntime(context: Context) {
                 } else {
                     agent.run(text)
                 }
-                val pass = evalId?.let { StandardEval.judge(it, steps) }
-                _runs.value = listOf(
-                    CommandRun(
-                        id = evalId ?: "adhoc",
-                        utterance = text,
-                        steps = steps,
-                        pass = pass,
-                        atEpochMs = System.currentTimeMillis(),
-                    ),
-                ) + _runs.value
+                record(evalId ?: "adhoc", text, steps, evalId?.let { StandardEval.judge(it, steps) })
             } finally {
                 _busy.value = false
                 stop.set(false)
@@ -378,23 +395,32 @@ class SkyfallRuntime(context: Context) {
         }
     }
 
-    fun runSelfTest() {
+    /**
+     * Ten goals over the saved screens, one at a time, straight to the model. Nothing on the
+     * phone is touched, so CPU and GPU, or two model files, see identical input.
+     */
+    fun runModelBench() {
         if (_busy.value) return
         scope.launch {
             _busy.value = true
             stop.set(false)
-            val backendName = if (prefs.useGpu) "GPU" else "CPU"
-            val results = ArrayList<dev.skyfall.core.SelfTestResult>()
+            val format = TreeSelectFormat
+            val results = ArrayList<BenchResult>()
             try {
-                for ((index, probe) in JsonSelfTest.probes.withIndex()) {
+                for ((index, case) in ModelBench.cases.withIndex()) {
                     if (stop.get()) break
-                    showOverlay("JSON self-test", "${index + 1}/${JsonSelfTest.probes.size} · $backendName", busy = true)
-                    val response = withContext(Dispatchers.IO) {
-                        backend.complete(RouterPrompt.system, probe.prompt)
+                    showOverlay("Model benchmark", "${index + 1}/${ModelBench.cases.size} · ${backendLabel()}", busy = true)
+                    val result = withContext(Dispatchers.IO) {
+                        val screen = TreeText.decode(app.assets.open("screens/${case.screen}").bufferedReader().use { it.readText() })
+                        val output = backend.generate(format.prompt(StepRequest(case.goal, screen)))
+                        ModelBench.grade(case, screen, output, format, backend.id, backendLabel())
                     }
-                    results += JsonSelfTest.grade(probe, response, backendName)
-                    _selfTest.value = results.toList()
+                    results += result
+                    _bench.value = results.toList()
                 }
+            } catch (error: Throwable) {
+                Log.e(TAG, "model benchmark failed", error)
+                _note.value = error.message ?: "Model benchmark failed"
             } finally {
                 _busy.value = false
                 stop.set(false)
@@ -403,25 +429,47 @@ class SkyfallRuntime(context: Context) {
         }
     }
 
+    /**
+     * Writes the log as JSON and, for each step that failed, the screen it
+     * failed on as a .tree file. Those files hold what was on screen, so they
+     * stay on the phone; only the JSON goes to the clipboard.
+     */
     fun exportLog(): String {
-        val json = LogExport.toJson(_runs.value.asReversed(), _selfTest.value, if (prefs.useGpu) "GPU" else "CPU")
-        val file = File(app.getExternalFilesDir(null) ?: app.filesDir, "benchmark/last-run.json")
-        file.parentFile?.mkdirs()
-        file.writeText(json)
+        val runs = _runs.value.asReversed()
+        val json = LogExport.toJson(runs, _bench.value, "${backendLabel()} · ${backend.id} · ${backend.features}")
+        val folder = File(app.getExternalFilesDir(null) ?: app.filesDir, "benchmark")
+        folder.mkdirs()
+        folder.listFiles { file -> file.name.endsWith(".tree") }?.forEach { it.delete() }
+        File(folder, "last-run.json").writeText(json)
+        var screens = 0
+        runs.forEachIndexed { runIndex, run ->
+            for (step in run.steps) {
+                val screen = step.screen?.takeIf { it.raw != null } ?: continue
+                val header = "# ${run.utterance}\n# step ${step.step}: ${step.detail}\n"
+                File(folder, LogExport.screenFile(runIndex, step)).writeText(header + TreeText.encode(screen))
+                screens++
+            }
+        }
         val clipboard = app.getSystemService(ClipboardManager::class.java)
         clipboard.setPrimaryClip(ClipData.newPlainText("skyfall-benchmark", json))
-        _note.value = "Copied. Wrote ${file.absolutePath}"
+        _note.value = "Copied. Wrote ${folder.absolutePath} ($screens screens)"
         return json
     }
+
+    private fun record(id: String, utterance: String, steps: List<StepLog>, pass: Boolean?) {
+        // A screen is only worth its memory, and its contents, when the step went wrong.
+        val kept = steps.map { if (it.pass) it.copy(screen = null) else it }
+        _runs.value = (listOf(CommandRun(id, utterance, kept, pass, System.currentTimeMillis())) + _runs.value).take(MAX_RUNS)
+    }
+
+    private fun backendLabel(): String = if (prefs.useGpu) "GPU" else "CPU"
 
     private suspend fun runAndWait(utterance: String, evalId: String) {
         _busy.value = true
         stop.set(false)
         try {
             val steps = if (service == null) listOf(unavailable(utterance)) else agent.run(utterance)
-            _runs.value = listOf(
-                CommandRun(evalId, utterance, steps, StandardEval.judge(evalId, steps), System.currentTimeMillis()),
-            ) + _runs.value
+            record(evalId, utterance, steps, StandardEval.judge(evalId, steps))
         } finally {
             _busy.value = false
             showIdle()
@@ -431,7 +479,7 @@ class SkyfallRuntime(context: Context) {
 
     private fun showIdle() {
         if (voice.active || _listening.value) return
-        showOverlay("Idle", if (prefs.useGpu) "GPU" else "CPU")
+        showOverlay("Idle", backendLabel())
     }
 
     private fun onRecognizer(active: Boolean, text: String) {
@@ -564,7 +612,7 @@ class SkyfallRuntime(context: Context) {
     private fun unavailable(command: String) = StepLog(
         command = command,
         step = 1,
-        path = "fast-path",
+        path = Paths.FAST,
         action = "none",
         tool = "",
         args = emptyMap(),
@@ -576,12 +624,16 @@ class SkyfallRuntime(context: Context) {
     )
 
     private inner class DeviceBridge : DevicePort {
-        override fun captureTree(): List<UiNode> = service?.captureTree().orEmpty()
+        override fun observe(): Screen = service?.observe() ?: Screen.EMPTY
 
-        override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult {
+        override fun apps(): List<AppEntry> = service?.apps().orEmpty()
+
+        override suspend fun execute(action: AgentAction, screen: Screen): ExecResult {
             val current = service ?: return ExecResult(false, "Turn on the Skyfall accessibility service")
-            return current.perform(action, nodes)
+            return current.perform(action, screen)
         }
+
+        override suspend fun screenshot(): ByteArray? = service?.captureJpeg()
     }
 
     private inner class DeviceVision : VisionFallback {
@@ -600,19 +652,19 @@ class SkyfallRuntime(context: Context) {
         }
     }
 
-    private inner class Signals : dev.skyfall.core.RunSignals {
+    private inner class Signals : RunSignals {
         override fun stopped(): Boolean = stop.get()
 
-        override suspend fun confirm(action: AgentAction): Boolean {
+        override suspend fun confirm(action: AgentAction, preview: String): Boolean {
             val token = cancelTick.get()
-            val deadline = System.currentTimeMillis() + dev.skyfall.core.WriteActionSafeguard.HOLD_MS
+            val deadline = System.currentTimeMillis() + WriteActionSafeguard.HOLD_MS
             while (true) {
                 val left = deadline - System.currentTimeMillis()
                 if (left <= 0) break
                 if (cancelTick.get() != token || stop.get()) return false
                 showOverlay(
-                    "Confirm",
-                    action.display(),
+                    SkyfallAgent.CONFIRM,
+                    preview,
                     countdownSec = ((left + 999) / 1000).toInt(),
                     busy = true,
                 )
@@ -628,5 +680,6 @@ class SkyfallRuntime(context: Context) {
 
     private companion object {
         const val TAG = "Skyfall"
+        const val MAX_RUNS = 50
     }
 }

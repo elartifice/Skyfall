@@ -6,17 +6,23 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.skyfall.SkyfallApp
 import dev.skyfall.core.AgentAction
+import dev.skyfall.core.AppEntry
+import dev.skyfall.core.AppIndex
+import dev.skyfall.core.Bounds
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.NodeLabels
 import dev.skyfall.core.RawNode
+import dev.skyfall.core.Screen
 import dev.skyfall.core.UiNode
 import dev.skyfall.core.UiTreeCompactor
 import dev.skyfall.runtime.SkyfallRuntime
@@ -26,6 +32,13 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 class SkyfallAccessibilityService : AccessibilityService() {
     private var liveKeys = mapOf<Int, AccessibilityNodeInfo>()
+    private var stamp = 0L
+    @Volatile
+    private var appCache: List<AppEntry> = emptyList()
+    @Volatile
+    private var appCacheAtMs = 0L
+    @Volatile
+    private var appsLoading = false
     private var connected = false
     private val main = Handler(Looper.getMainLooper())
     private var awaitedPackage: String? = null
@@ -38,6 +51,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
         val runtime = SkyfallApp.from(this).runtime
         runtime.attachService(this)
         registerAccessibilityButton()
+        refreshApps()
         // The accessibility window token is published after this callback returns.
         // Adding the pill inline throws BadTokenException and the system kills the service.
         main.post { showPill(runtime, retry = true) }
@@ -77,9 +91,14 @@ class SkyfallAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    fun captureTree(): List<UiNode> {
-        val root = pickRoot() ?: return emptyList()
+    /**
+     * One look at the foreground app. Every call invalidates the node handles of
+     * the call before it, and [perform] refuses a [Screen] that is not the newest.
+     */
+    fun observe(): Screen {
         releaseLive()
+        stamp++
+        val root = pickRoot() ?: return Screen(emptyList(), stamp = stamp)
         val bag = HashMap<Int, AccessibilityNodeInfo>()
         val raw = try {
             walk(root, bag, depth = 0)
@@ -94,20 +113,81 @@ class SkyfallAccessibilityService : AccessibilityService() {
             runCatching { bag.remove(key)?.recycle() }
         }
         liveKeys = bag
-        return nodes
+        val size = runCatching { getSystemService(WindowManager::class.java).currentWindowMetrics.bounds }.getOrNull()
+        val keyboardUp = runCatching { windows }.getOrNull().orEmpty()
+            .any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        return Screen(
+            nodes = nodes,
+            packageName = raw.packageName,
+            appLabel = appLabel(raw.packageName),
+            keyboardUp = keyboardUp,
+            width = size?.width() ?: 0,
+            height = size?.height() ?: 0,
+            stamp = stamp,
+            raw = raw,
+        )
     }
 
-    fun perform(action: AgentAction, nodes: List<UiNode>): ExecResult = when (action) {
-        is AgentAction.Tap -> tap(action, nodes)
-        is AgentAction.Type -> type(action, nodes)
-        is AgentAction.Scroll -> scroll(action)
-        is AgentAction.Back -> {
-            val ok = performGlobalAction(GLOBAL_ACTION_BACK)
-            ExecResult(ok, if (ok) "back" else "back failed")
+    /** Launcher apps, read once off the main thread. Loading 150 labels takes long enough to notice. */
+    fun apps(): List<AppEntry> {
+        val cached = appCache
+        if (cached.isEmpty()) return loadApps().also { store(it) }
+        if (android.os.SystemClock.uptimeMillis() - appCacheAtMs > APP_CACHE_MS) refreshApps()
+        return cached
+    }
+
+    private fun refreshApps() {
+        if (appsLoading) return
+        appsLoading = true
+        Thread({
+            runCatching { store(loadApps()) }
+            appsLoading = false
+        }, "skyfall-apps").start()
+    }
+
+    private fun store(apps: List<AppEntry>) {
+        appCache = apps
+        appCacheAtMs = android.os.SystemClock.uptimeMillis()
+    }
+
+    private fun loadApps(): List<AppEntry> {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(launcher, 0).map { info ->
+            AppEntry(
+                label = info.loadLabel(packageManager).toString(),
+                packageName = info.activityInfo.packageName,
+                activityName = info.activityInfo.name,
+            )
         }
-        is AgentAction.OpenApp -> openApp(action.name)
-        is AgentAction.OpenSettings -> openSettings(action.intentAction)
-        is AgentAction.Answer -> ExecResult(action.text.isNotBlank(), action.text)
+    }
+
+    private fun appLabel(pkg: String): String {
+        if (pkg.isEmpty()) return ""
+        appCache.firstOrNull { it.packageName == pkg }?.let { return it.label }
+        return runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault("")
+    }
+
+    fun perform(action: AgentAction, screen: Screen): ExecResult {
+        val needsNode = action is AgentAction.Tap || action is AgentAction.Type
+        if (needsNode && screen.stamp != stamp) return ExecResult(false, "the screen changed before the action")
+        return when (action) {
+            is AgentAction.Tap -> tap(action, screen.nodes)
+            is AgentAction.TapPoint -> {
+                val ok = tapAt(action.x, action.y)
+                ExecResult(ok, if (ok) "${action.x}, ${action.y}" else "tap failed")
+            }
+            is AgentAction.Type -> type(action, screen.nodes)
+            is AgentAction.Scroll -> scroll(action)
+            is AgentAction.Back -> {
+                val ok = performGlobalAction(GLOBAL_ACTION_BACK)
+                ExecResult(ok, if (ok) "back" else "back failed")
+            }
+            is AgentAction.OpenApp -> openApp(action.name)
+            is AgentAction.OpenSettings -> openSettings(action.intentAction)
+            is AgentAction.Answer -> ExecResult(action.text.isNotBlank(), action.text)
+        }
     }
 
     suspend fun captureJpeg(): ByteArray? = suspendCancellableCoroutine { continuation ->
@@ -132,7 +212,8 @@ class SkyfallAccessibilityService : AccessibilityService() {
             ?: return ExecResult(false, "node ${action.nodeId} is not in the tree")
         val handle = liveKeys[node.sourceKey]
             ?: return ExecResult(false, "node ${action.nodeId} is gone")
-        if (clickNode(handle)) return ExecResult(true, node.label)
+        val name = node.title.ifBlank { node.label }
+        if (clickNode(handle)) return ExecResult(true, name)
         // Clock's "ALARM" label is a non-clickable child of the tab.
         var parent = handle.parent
         var hops = 0
@@ -140,27 +221,50 @@ class SkyfallAccessibilityService : AccessibilityService() {
             val clicked = clickNode(parent)
             val next = if (clicked) null else parent.parent
             runCatching { parent.recycle() }
-            if (clicked) return ExecResult(true, node.label)
+            if (clicked) return ExecResult(true, name)
             parent = next
         }
-        return ExecResult(false, "tap failed: ${node.label}")
+        // Some custom views accept touches but not the click action.
+        val bounds = node.bounds
+        if (bounds != null && tapAt(bounds.centerX, bounds.centerY)) return ExecResult(true, name)
+        return ExecResult(false, "tap failed: $name")
     }
 
     private fun clickNode(node: AccessibilityNodeInfo): Boolean =
         runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
 
+    private fun tapAt(x: Int, y: Int): Boolean {
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 60)
+        return runCatching {
+            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Sets the field's text, then reads the field back. An app can accept the
+     * action and still show nothing, and a step that reports "typed" must mean
+     * the words are in the field.
+     */
     private fun type(action: AgentAction.Type, nodes: List<UiNode>): ExecResult {
         val node = nodes.firstOrNull { it.id == action.nodeId }
             ?: return ExecResult(false, "node ${action.nodeId} is not in the tree")
+        if (!node.editable) return ExecResult(false, "node ${action.nodeId} is not a text field")
         val handle = liveKeys[node.sourceKey]
             ?: return ExecResult(false, "node ${action.nodeId} is gone")
+        val name = node.title.ifBlank { "field" }
         handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         handle.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.text)
         }
-        val ok = handle.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        return ExecResult(ok, if (ok) node.label else "type failed: ${node.label}")
+        if (!handle.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            return ExecResult(false, "type failed: $name")
+        }
+        val shown = if (runCatching { handle.refresh() }.getOrDefault(false)) handle.text?.toString() else null
+        val landed = shown == null || handle.isPassword || action.text.isBlank() ||
+            shown.contains(action.text.trim(), ignoreCase = true)
+        return if (landed) ExecResult(true, name) else ExecResult(false, "the text did not appear in $name")
     }
 
     private fun scroll(action: AgentAction.Scroll): ExecResult {
@@ -189,25 +293,17 @@ class SkyfallAccessibilityService : AccessibilityService() {
     }
 
     private fun openApp(name: String): ExecResult {
-        val query = name.trim()
-        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val matches = packageManager.queryIntentActivities(main, 0)
-        val exactPackage = matches.firstOrNull { it.activityInfo.packageName.equals(query, ignoreCase = true) }
-        val exactLabel = matches.firstOrNull { it.loadLabel(packageManager).toString().equals(query, ignoreCase = true) }
-        val contained = matches
-            .filter { it.loadLabel(packageManager).toString().contains(query, ignoreCase = true) }
-            .minByOrNull { it.loadLabel(packageManager).length }
-        val chosen = exactPackage ?: exactLabel ?: contained
-            ?: return ExecResult(false, "no app named $query")
+        val chosen = AppIndex.find(name, apps())?.app
+            ?: return ExecResult(false, "no app named ${name.trim()}")
         val launch = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
-            setClassName(chosen.activityInfo.packageName, chosen.activityInfo.name)
+            setClassName(chosen.packageName, chosen.activityName)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
             startActivity(launch)
-            noteOpened(chosen.activityInfo.packageName)
-            ExecResult(true, chosen.loadLabel(packageManager).toString())
+            noteOpened(chosen.packageName)
+            ExecResult(true, chosen.label)
         } catch (error: Throwable) {
             ExecResult(false, error.message ?: "open failed")
         }
@@ -278,7 +374,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
         val key = bag.size
         bag[key] = info
         val children = ArrayList<RawNode>()
-        if (depth < 30 && bag.size < 400) {
+        if (depth < 40 && bag.size < MAX_RAW_NODES) {
             for (index in 0 until info.childCount) {
                 val child = info.getChild(index) ?: continue
                 children += walk(child, bag, depth + 1)
@@ -301,6 +397,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
             visible = info.isVisibleToUser,
             packageName = info.packageName?.toString().orEmpty(),
             children = children,
+            viewId = info.viewIdResourceName.orEmpty(),
+            bounds = Rect().also { info.getBoundsInScreen(it) }.let { Bounds(it.left, it.top, it.right, it.bottom) },
+            selected = info.isSelected,
+            focused = info.isFocused,
+            checked = if (info.isCheckable) info.isChecked else null,
         )
     }
 
@@ -331,5 +432,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
     private fun releaseLive() {
         liveKeys.values.forEach { runCatching { it.recycle() } }
         liveKeys = emptyMap()
+    }
+
+    private companion object {
+        /** Enough for a busy feed. The old limit of 400 could end before the bottom bar. */
+        const val MAX_RAW_NODES = 1_000
+        const val APP_CACHE_MS = 60_000L
     }
 }

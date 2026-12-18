@@ -13,9 +13,12 @@ data class CommandRun(
 object LogExport {
     private val gson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
 
+    /** Where the screen of one step is written, next to the JSON. */
+    fun screenFile(runIndex: Int, step: StepLog): String = "run${runIndex + 1}-step${step.step}.tree"
+
     fun toJson(
         runs: List<CommandRun>,
-        selfTest: List<SelfTestResult>,
+        bench: List<BenchResult>,
         backend: String,
     ): String {
         val payload = linkedMapOf(
@@ -23,7 +26,7 @@ object LogExport {
             "deviceTarget" to "Pixel 8 Pro",
             "backend" to backend,
             "fastPathBudgetMs" to StandardEval.FAST_PATH_BUDGET_MS,
-            "commands" to runs.map { run ->
+            "commands" to runs.mapIndexed { runIndex, run ->
                 linkedMapOf(
                     "id" to run.id,
                     "utterance" to run.utterance,
@@ -36,24 +39,34 @@ object LogExport {
                             "action" to step.action,
                             "tool" to step.tool,
                             "args" to step.args,
+                            "waitMs" to step.waitMs,
                             "ttftMs" to step.ttftMs,
                             "totalMs" to step.totalMs,
                             "executed" to step.executed,
                             "pass" to step.pass,
                             "detail" to step.detail,
+                            "modelOutput" to step.raw,
+                            "screenFile" to if (step.screen?.raw != null) screenFile(runIndex, step) else null,
                         )
                     },
                 )
             },
-            "jsonSelfTest" to selfTest.map { result ->
+            "modelBenchVerdict" to bench.groupBy { it.model to it.backend }.values.map { ModelBench.verdict(it) },
+            "modelBench" to bench.map { result ->
                 linkedMapOf(
-                    "id" to result.id,
+                    "case" to result.caseId,
+                    "goal" to result.goal,
+                    "model" to result.model,
                     "backend" to result.backend,
-                    "jsonValid" to result.jsonValid,
                     "pass" to result.pass,
+                    "action" to result.action,
+                    "detail" to result.detail,
                     "ttftMs" to result.ttftMs,
                     "totalMs" to result.totalMs,
-                    "detail" to result.detail,
+                    "promptTokens" to result.promptTokens,
+                    "outputTokens" to result.outputTokens,
+                    "prefillTokensPerSec" to result.prefillTokensPerSec,
+                    "decodeTokensPerSec" to result.decodeTokensPerSec,
                     "raw" to result.raw,
                 )
             },

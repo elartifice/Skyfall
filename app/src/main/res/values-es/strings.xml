@@ -81,7 +81,7 @@
     <string name="turn_on_skyfall">Activar Skyfall</string>
     <string name="model_cpu">CPU</string>
     <string name="model_gpu">GPU</string>
-    <string name="model_cpu_note">La CPU es la opción habitual. La GPU puede leer mal los números; prueba el autotest de abajo antes de fiarte.</string>
+    <string name="model_cpu_note">La CPU es la opción habitual. La GPU puede leer mal los números; ejecuta la prueba del modelo de abajo antes de fiarte.</string>
     <string name="phase_ready">Listo</string>
     <string name="phase_starting">Arrancando</string>
     <string name="phase_missing">Aún no está en el teléfono</string>
@@ -101,9 +101,9 @@
     <string name="five_note">Cada paso rápido debería terminar en menos de 2 segundos.</string>
     <string name="run">Ejecutar</string>
     <string name="run_all">Ejecutar las cinco</string>
-    <string name="self_test">Autotest JSON</string>
-    <string name="self_test_note">Cinco peticiones de herramientas con la CPU o la GPU actual.</string>
-    <string name="run_self_test">Ejecutar autotest JSON</string>
+    <string name="model_bench">Prueba del modelo</string>
+    <string name="model_bench_note">Diez decisiones sobre siete pantallas guardadas, con el modelo cargado y la CPU o la GPU actual. No se toca nada en el teléfono. Un modelo aprueba con 7 de 10 aciertos, cada uno en menos de 3 segundos.</string>
+    <string name="run_model_bench">Ejecutar prueba del modelo</string>
     <string name="log">Registro</string>
     <string name="copy_json">Copiar JSON</string>
     <string name="no_commands">Aún no hay órdenes.</string>

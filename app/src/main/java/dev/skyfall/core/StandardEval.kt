@@ -6,18 +6,11 @@ data class EvalCommand(
     val summary: String,
 )
 
-data class SelfTestResult(
-    val id: String,
-    val prompt: String,
-    val backend: String,
-    val jsonValid: Boolean,
-    val pass: Boolean,
-    val ttftMs: Long,
-    val totalMs: Long,
-    val raw: String,
-    val detail: String,
-)
-
+/**
+ * The live benchmark: five commands run against the real phone. Four are
+ * multi-step, which is the bar the experiment is judged on. None of them
+ * needs a contact or an account detail, and the X command stops at a draft.
+ */
 object StandardEval {
     const val FAST_PATH_BUDGET_MS = 2_000L
 
@@ -25,118 +18,53 @@ object StandardEval {
         EvalCommand(
             id = "open-network",
             utterance = "Open Settings and tap Network & internet",
-            summary = "Fast path opens Settings, then taps the Network row.",
+            summary = "Opens Settings, then taps the Network row.",
         ),
         EvalCommand(
-            id = "scroll-both",
-            utterance = "Scroll down and then scroll up",
-            summary = "Fast path scrolls down, then up.",
+            id = "clock-world",
+            utterance = "Open the clock and go to world clock",
+            summary = "Opens Clock, then taps the World Clock tab.",
         ),
         EvalCommand(
-            id = "open-alarm",
-            utterance = "Open Clock and tap Alarm",
-            summary = "Fast path opens Clock, then taps Alarm.",
+            id = "clock-stopwatch",
+            utterance = "Open Clock and open stopwatch and then go back",
+            summary = "Opens Clock, taps the Stopwatch tab, then presses back.",
         ),
         EvalCommand(
-            id = "go-back",
-            utterance = "Go back",
-            summary = "Fast path presses back.",
+            id = "x-draft",
+            utterance = "Write a post on X saying hello from Skyfall",
+            summary = "Opens X, starts a post and types the text. It does not post.",
         ),
         EvalCommand(
             id = "screen-qa",
             utterance = "What is on this screen?",
-            summary = "Gemma reads the tree, or the vision model answers if the tree is thin.",
+            summary = "Lists what the screen shows, word for word from the accessibility tree.",
         ),
     )
 
     fun judge(commandId: String, steps: List<StepLog>): Boolean = when (commandId) {
-        "open-network" -> ordered(
-            steps,
-            { fastOpen(it, "Settings") },
-            { fastTap(it, "network") },
-        )
-        "scroll-both" -> ordered(
-            steps,
-            { fastScroll(it, "down") },
-            { fastScroll(it, "up") },
-        )
-        "open-alarm" -> ordered(
-            steps,
-            { fastOpen(it, "Clock") },
-            { fastTap(it, "alarm") },
-        )
-        "go-back" -> steps.size == 1 && fastBack(steps[0])
-        "screen-qa" -> steps.any { step ->
-            step.executed &&
-                step.tool == "answer" &&
-                step.args["text"].orEmpty().isNotBlank() &&
-                (step.path == Paths.GEMMA || step.path == Paths.VLM)
-        }
+        "open-network" -> ordered(steps, { fastOpen(it, "Settings") }, { fastTap(it, "network") })
+        // The tab is "Clock" on some versions of the app and "World Clock" on others.
+        "clock-world" -> ordered(steps, { fastOpen(it, "Clock") }, { fastTap(it, "clock") })
+        "clock-stopwatch" -> ordered(steps, { fastOpen(it, "Clock") }, { fastTap(it, "stopwatch") }, { fast(it) && it.tool == "back" })
+        "x-draft" -> steps.all { fast(it) } &&
+            steps.firstOrNull()?.let { it.tool == "openApp" } == true &&
+            steps.lastOrNull()?.let { it.tool == "type" && it.args["text"] == "hello from Skyfall" } == true
+        "screen-qa" -> steps.any { it.executed && it.tool == "answer" && it.args["text"].orEmpty().isNotBlank() }
         else -> false
     }
 
     private fun ordered(steps: List<StepLog>, vararg checks: (StepLog) -> Boolean): Boolean {
-        if (steps.size < checks.size) return false
+        if (steps.size != checks.size) return false
         return checks.indices.all { index -> checks[index](steps[index]) }
     }
 
-    private fun withinBudget(step: StepLog): Boolean =
+    private fun fast(step: StepLog): Boolean =
         step.path == Paths.FAST && step.executed && step.totalMs < FAST_PATH_BUDGET_MS
 
     private fun fastOpen(step: StepLog, name: String): Boolean =
-        withinBudget(step) && step.tool == "openApp" && step.args["name"].equals(name, ignoreCase = true)
+        fast(step) && step.tool == "openApp" && step.args["name"].equals(name, ignoreCase = true)
 
     private fun fastTap(step: StepLog, labelPart: String): Boolean =
-        withinBudget(step) && step.tool == "tap" && step.detail.contains(labelPart, ignoreCase = true)
-
-    private fun fastScroll(step: StepLog, direction: String): Boolean =
-        withinBudget(step) && step.tool == "scroll" && step.args["direction"] == direction
-
-    private fun fastBack(step: StepLog): Boolean = withinBudget(step) && step.tool == "back"
-}
-
-object JsonSelfTest {
-    data class Probe(
-        val id: String,
-        val prompt: String,
-        val tool: String,
-        val args: Map<String, String>,
-    )
-
-    val probes: List<Probe> = listOf(
-        Probe("tap", "Call tap with nodeId 3 only.", "tap", mapOf("nodeId" to "3")),
-        Probe("scroll", "Call scroll with direction down only.", "scroll", mapOf("direction" to "down")),
-        Probe("type", "Call type with nodeId 2 and text hello only.", "type", mapOf("nodeId" to "2", "text" to "hello")),
-        Probe("open-app", "Call openApp with name Maps only.", "openApp", mapOf("name" to "Maps")),
-        Probe("answer", "Call answer with text pong only.", "answer", mapOf("text" to "pong")),
-    )
-
-    fun grade(probe: Probe, response: ModelResponse, backend: String): SelfTestResult {
-        val call = response.calls.firstOrNull()
-        val argsOk = call != null &&
-            call.name == probe.tool &&
-            call.arguments.keys == probe.args.keys &&
-            probe.args.all { (key, value) ->
-                val actual = call.arguments[key]
-                if (key == "direction") actual.equals(value, ignoreCase = true) else actual == value
-            }
-        val pass = response.error == null && response.jsonValid && argsOk
-        val detail = when {
-            response.error != null -> response.error
-            !response.jsonValid -> response.calls.firstOrNull()?.let { "schema" } ?: "invalid json"
-            !argsOk -> "expected ${probe.tool} ${probe.args}"
-            else -> "ok"
-        }
-        return SelfTestResult(
-            id = probe.id,
-            prompt = probe.prompt,
-            backend = backend,
-            jsonValid = response.jsonValid,
-            pass = pass,
-            ttftMs = response.ttftMs,
-            totalMs = response.totalMs,
-            raw = response.text,
-            detail = detail,
-        )
-    }
+        fast(step) && step.tool == "tap" && step.detail.contains(labelPart, ignoreCase = true)
 }

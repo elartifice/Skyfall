@@ -1,0 +1,40 @@
+# Google Clock on the Alarm tab. Each bottom tab is a clickable view with no
+# text of its own: its name is a tooltip (reported here as desc) and two label
+# children, one of them hidden.
+# Written by hand from the app's layout, not recorded on a phone. Replace it
+# with an exported screen (Settings > Advanced > Copy JSON) when one differs.
+package com.google.android.deskclock
+app Clock
+size 1344x2992
+keyboard hidden
+
+FrameLayout [0,0,1344,2992]
+  View [0,0,1344,2992]
+    TextView "Alarm" [56,180,420,300]
+    Button click desc="More options" [1196,176,1316,296]
+    View scroll [0,330,1344,2660]
+      View click [40,360,1304,780]
+        TextView "7:30 AM" [88,400,620,560]
+        TextView "Mon, Tue, Wed, Thu, Fri" [88,580,800,650]
+        Switch click on desc="7:30 AM alarm" [1090,440,1260,540]
+      View click [40,820,1304,1240]
+        TextView "9:00 AM" [88,860,620,1020]
+        TextView "Sat, Sun" [88,1040,800,1110]
+        Switch click off desc="9:00 AM alarm" [1090,900,1260,1000]
+    Button click desc="Add alarm" [552,2390,792,2630]
+    FrameLayout #com.google.android.deskclock:id/bottom_view [0,2690,1344,2992]
+      NavigationBarItemView #com.google.android.deskclock:id/tab_menu_alarm click selected desc="Alarm" [0,2690,268,2992]
+        TextView "ALARM" hidden
+        TextView "Alarm" [70,2880,198,2940]
+      NavigationBarItemView #com.google.android.deskclock:id/tab_menu_clock click desc="Clock" [268,2690,537,2992]
+        TextView "CLOCK" hidden
+        TextView "Clock" [345,2880,460,2940]
+      NavigationBarItemView #com.google.android.deskclock:id/tab_menu_timer click desc="Timer" [537,2690,806,2992]
+        TextView "TIMER" hidden
+        TextView "Timer" [615,2880,728,2940]
+      NavigationBarItemView #com.google.android.deskclock:id/tab_menu_stopwatch click desc="Stopwatch" [806,2690,1075,2992]
+        TextView "STOPWATCH" hidden
+        TextView "Stopwatch" [850,2880,1031,2940]
+      NavigationBarItemView #com.google.android.deskclock:id/tab_menu_bedtime click desc="Bedtime" [1075,2690,1344,2992]
+        TextView "BEDTIME" hidden
+        TextView "Bedtime" [1135,2880,1284,2940]
