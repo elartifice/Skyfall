@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import dev.skyfall.access.SkyfallAccessibilityService
 import dev.skyfall.agent.SkyfallAgent
@@ -22,7 +23,9 @@ import dev.skyfall.core.VisionAnswer
 import dev.skyfall.core.VisionFallback
 import dev.skyfall.model.HttpVisionFallback
 import dev.skyfall.model.LiteRtLmBackend
+import dev.skyfall.model.ModelDownloader
 import dev.skyfall.model.ModelStatus
+import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,9 +52,10 @@ class SkyfallRuntime(context: Context) {
     val prefs = SkyfallPrefs(app)
     val backend = LiteRtLmBackend(app, prefs)
     val modelStatus: StateFlow<ModelStatus> = backend.status
-
     private val httpVision = HttpVisionFallback(prefs)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val downloader = ModelDownloader(app, prefs, scope, onInstalled = { backend.warm() })
+    val modelTransfer: StateFlow<ModelTransfer> = downloader.transfer
     private val stop = AtomicBoolean(false)
     private val cancelTick = AtomicInteger(0)
 
@@ -84,7 +88,12 @@ class SkyfallRuntime(context: Context) {
 
     fun start() {
         scope.launch(Dispatchers.IO) { backend.warm() }
+        downloader.resume()
     }
+
+    fun downloadModel() = downloader.download()
+
+    fun importModel(uri: Uri) = downloader.import(uri)
 
     fun attachService(connected: SkyfallAccessibilityService) {
         service = connected

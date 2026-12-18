@@ -49,6 +49,8 @@ Enable the service: open Skyfall, tap **Turn on Skyfall**, and allow **Skyfall**
 
 ### Download Gemma 4 E2B
 
+On the phone, while the Gemma row says missing, tap **Download model** (about 2.5 GB; the screen says to use Wi-Fi) or **Import from file** for a `.litertlm` already on the device. A file under 100 MB is rejected, then Skyfall loads the file from the path below. The commands here are the computer-side alternative.
+
 Accept the Gemma license on Hugging Face, then download `gemma-4-E2B-it.litertlm` from [`litert-community/gemma-4-E2B-it-litert-lm`](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) (about 2.5 GB):
 
 ```bash
