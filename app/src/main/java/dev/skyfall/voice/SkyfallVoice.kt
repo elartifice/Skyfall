@@ -24,6 +24,9 @@ import java.util.Locale
  * recognizer is the only capture.
  *
  * Command mode keeps listening until "stop" / "para", [stop], or 30 seconds of silence.
+ * A recognizer error ends one session, not the conversation: [VoiceLoop.afterError]
+ * decides whether to listen again, and every new session starts after a short
+ * pause so the one before it has let go of the microphone.
  */
 class SkyfallVoice(
     context: Context,
@@ -43,6 +46,8 @@ class SkyfallVoice(
     private var onDevice = false
     private var fellBack = false
     private var gotWords = false
+    /** Errors in a row with no words in between. */
+    private var failures = 0
     private var lastRmsLogMs = 0L
     private var lastLevelMs = 0L
 
@@ -67,6 +72,7 @@ class SkyfallVoice(
     private fun begin(next: Mode) {
         fellBack = false
         gotWords = false
+        failures = 0
         silenceSince = 0L
         lastRmsLogMs = 0L
         lastLevelMs = 0L
@@ -184,6 +190,7 @@ class SkyfallVoice(
             return
         }
         gotWords = true
+        failures = 0
         cancelFallback()
         silenceSince = 0L
         if (!final) {
@@ -225,22 +232,43 @@ class SkyfallVoice(
             onIdle()
             return
         }
-        if (onDevice && !fellBack && SpeechErrors.retryWithDefault(error)) {
+        // On-device speech that has not produced a word yet may be missing its language
+        // pack. Once it has, an error is an ordinary error and it keeps the job.
+        if (onDevice && !fellBack && !gotWords && SpeechErrors.retryWithDefault(error)) {
             fallBack(plain)
             return
         }
-        if (mode == Mode.COMMAND && VoiceLoop.isSilence(error)) {
+        if (mode != Mode.COMMAND) {
+            goIdle(plain)
+            return
+        }
+        if (VoiceLoop.isSilence(error)) {
             val now = System.currentTimeMillis()
             if (silenceSince == 0L) silenceSince = now
-            onNotice(plain)
             if (VoiceLoop.silenceExceeded(silenceSince, now)) {
                 goIdle("Stopped after 30 seconds of silence.")
                 return
             }
-            main.post { if (mode == Mode.COMMAND) listen(forceDefault = fellBack) }
-            return
+            onNotice(plain)
+        } else {
+            failures++
         }
-        goIdle(plain)
+        when (val next = VoiceLoop.afterError(error, failures)) {
+            is VoiceLoop.Next.Listen -> {
+                releaseRecognizer()
+                relisten(next.delayMs)
+            }
+            VoiceLoop.Next.Stop -> goIdle(plain)
+        }
+    }
+
+    private fun relisten(delayMs: Long) {
+        main.removeCallbacks(relistenRunnable)
+        main.postDelayed(relistenRunnable, delayMs)
+    }
+
+    private val relistenRunnable = Runnable {
+        if (mode != Mode.IDLE) listen(forceDefault = fellBack)
     }
 
     private fun fallBack(reason: String) {
@@ -249,7 +277,8 @@ class SkyfallVoice(
         onDevice = false
         Log.w(TAG, "falling back to the default recognizer: $reason")
         onNotice("$reason Trying the default recognizer.")
-        main.post { if (mode != Mode.IDLE) listen(forceDefault = true) }
+        releaseRecognizer()
+        relisten(VoiceLoop.RELISTEN_MS)
     }
 
     private fun scheduleSilentFallback() {
@@ -288,6 +317,7 @@ class SkyfallVoice(
 
     private fun release() {
         cancelFallback()
+        main.removeCallbacks(relistenRunnable)
         releaseRecognizer()
     }
 
