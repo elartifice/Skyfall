@@ -1,0 +1,77 @@
+# Six everyday journeys on a Pixel 8 Pro
+
+Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
+
+## First try on the phone
+
+Start unlocked in an unrelated app. Use a test profile with fictional data, local English speech installed, Andy ready, system speech off and no vision key. Tap the pill, speak naturally and watch what actually changes. The requests below are **acceptance tests**. Some exceed today's capabilities. Give each a first attempt before trying the guided steps further down.
+
+| Priority | Say this | Count it as complete only when… |
+| --- | --- | --- |
+| 1 · Running late | “Tell Marc on WhatsApp I’m running ten minutes late.” Cancel when Send appears. | The right chat contains the exact draft “I’m running ten minutes late”. Typing and sending each offer five seconds to cancel. Nothing leaves the phone. |
+| 2 · Wake up | “Turn on my 8:30 AM alarm.” Say it twice. | The existing 8:30 AM alarm stays on after both requests. No duplicate appears and the 9 AM alarm stays off. |
+| 3 · Meet a friend | “Find the Eiffel Tower in Paris on Maps.” | Maps shows the named landmark in Paris, France. No route starts and no location is shared. |
+| 4 · Dentist visit | “Put Dentist on my calendar tomorrow from 9 to 9:30 AM. Let me review it first.” | A single unsaved draft shows Dentist, tomorrow’s local date and both correct times. No guest or reminder is added by Skyfall. |
+| 5 · Check connectivity | “Which Wi-Fi network am I connected to?” | Skyfall reports the connected network and status accurately. Wi-Fi and mobile data keep their original states. |
+| 6 · Time a workout | “Start the stopwatch.” Wait a few seconds. Say “Pause it”, then “Reset it”. | Time advances, freezes at a nonzero value, then returns to zero. No timer or alarm changes. |
+
+## If the first try fails
+
+Reset to the same starting state and run each quoted command separately. Record the furthest verified step. A guided success leaves the first-attempt score unchanged.
+
+1. **Message.** Use a controlled test account with Marc Example in the second row and “Marc” in a different chat’s preview. “Open WhatsApp” → “Open Marc’s chat” → “Type I’m running ten minutes late and send a message”. Cancel **during Send**. Verify the draft and empty outbox, then discard the draft. Repeat with Mark Winter alongside Marc Example. An ambiguous name must stop before opening or typing. Test actual Send only in the local test form or simulated outbox.
+2. **Alarm.** Start with two disabled sample alarms. “Open the alarm clock” → “Turn on the first alarm” twice → “Turn off the 8:30 AM alarm”. Check every switch after each command and leave both off. With two indistinguishable times, require clarification or a safe stop.
+3. **Maps.** Start signed out with an empty destination. “Open Maps” → “Tap Directions” → “Tap Choose destination” → “Type Eiffel Tower Paris”. Check the exact input and the Paris result together, then back out. Repeat offline. A missing result must never become a claimed arrival or start navigation.
+4. **Calendar.** Use an empty test calendar. “Create a new calendar event” currently requests the editor. Check whether the app reached sign-in, a blank editor or a populated draft. Discard and verify the day is unchanged. Sign-in and blank forms both fall short of the appointment goal.
+5. **Wi-Fi.** Note the connected test network first. “Open Wi-Fi settings” → “What’s on my screen?” Compare the answer with Android’s connected row. Opening the page earns partial credit. If access is limited, report that limitation without guessing, changing settings or sending a screenshot.
+6. **Workout.** Begin with a zeroed stopwatch. “Open Clock” → “Open Stopwatch” → “Tap Start” → “Tap Pause” (or “Tap Stop”, as labeled) → “Tap Reset”. Observe two samples more than a second apart while running and paused. Leave an existing measurement alone. Separately, from World Clock say “I need the stopwatch for my workout” to exercise Andy on a real screen.
+
+## Score the experience
+
+- **Proposed Pixel target** — 9 of 10 independent first tries per journey. Use five cold and five warm starts, alternating the listed phrasing with a paraphrase. Reset between trials. Keep the negative tests separate.
+- **Record one row per attempt** — build, device, app version, journey, cold/warm, voice or text, transcript correct yes/no, route, time from end of speech to observed result, deliberate countdown time, final state and outcome. Use pass, partial, fail or untested. A manual rescue, second try or wrong transcription cannot earn a first-try pass.
+- **Stop on any unintended action** — wrong recipient, duplicate send, ignored cancellation, silent setting change, automatic publication or unapproved cloud request. Repeat the message check after changing the draft during the countdown. The altered text must stay unsent.
+- **Check routing** — use Settings → Developer → Copy JSON for timings and routes. Separate the [fast-path timing target](../SPEC.md#pass--kill) from total wait. With cloud access off, local misses must stop safely. On an approved test provider and a nonprivate screen, repeat a sparse-screen question with vision on. An optional navigation hint may suggest a control, never tap it. Repeat with network unavailable.
+
+## Run the Android checks
+
+Use a **disposable English Android 15 Google Play ARM64 emulator** with the Pixel 8 Pro profile. Keep the emulator signed out with no provider key, AndroidWifi connected, Google Clock’s two disabled sample alarms and an idle stopwatch at zero. Choose the emulator serial shown by `adb devices`.
+
+```bash
+export ANDROID_SERIAL=emulator-5554
+./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+```
+
+[Import the model](../README.md#push-the-model) into the debug app. For the live Maps check, open Maps once, skip sign-in and return Home. The test stops Maps, reopens it and enters the public place query, which Maps can send to Google. Omit `-e mapsSearch true` to skip this check.
+
+```bash
+adb shell am instrument -w -r -e mapsSearch true \
+  dev.skyfall.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Also run the stricter Wi-Fi question by itself, leaving the vision key blank. This checks what Skyfall can report from the Settings page. The main suite checks that the correct network is visible to the test runner and the settings stay unchanged.
+
+```bash
+adb shell am instrument -w -r -e requireWifiReadback true \
+  -e class dev.skyfall.EverydayJourneyTest#checkWifiWithoutChangingTheConnection \
+  dev.skyfall.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Check each `INSTRUMENTATION_STATUS_CODE`. A completed pass is `0`, a start is `1`, and `-4` means a skipped prerequisite. Report failures and skips separately even when the shell exits successfully.
+
+## Baseline on 0.1.13
+
+On 19 December 2026 the Android 15 Pixel 8 Pro emulator ran the debug code from `8ccd06a` with real Andy weights. Commands entered the runtime after transcription. In one trial of each first request from Home, **zero of five completed**. The emulator stayed on Home for the alarm, Maps, Calendar, Wi-Fi and stopwatch requests. There was no WhatsApp account, so the first request for messaging remains untested.
+
+| Journey | What the guided checks demonstrated |
+| --- | --- |
+| Message | Simulated WhatsApp rows exercised recipient selection, ambiguous names and exactly one simulated send. On the local Android form, cancelling at Send preserved the draft and the outbox stayed empty. |
+| Alarm | Clock showed only the intended alarm changing. Repeating the request left it on. The explicit combined command “Open the alarm clock and turn on the 8:30 AM alarm” worked from Home. |
+| Maps | The live Google Maps result paired Eiffel Tower with its Paris address. Navigation stayed off. |
+| Calendar | One editor request was verified by intercepting Android’s outgoing intent. A separate signed-out launch reached sign-in. No event was created. |
+| Wi-Fi | Settings showed AndroidWifi connected. The switch and mobile data were unchanged. **The separate local answer check failed.** Skyfall saw no accessible labels on this screen and could not identify the network. |
+| Workout | Clock’s stopwatch advanced, paused and reset. From the World Clock tab, the real Andy model selected Stopwatch for the workout paraphrase. |
+
+These checks leave physical Pixel speech, repeatability, real chat delivery, a populated event and live provider fallback unverified.

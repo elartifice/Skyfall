@@ -2,7 +2,7 @@
 
 Skyfall is a small Kotlin app for a Pixel 8 Pro. It runs voice commands with a deterministic accessibility fast path, then on-device Andy-Select v2 2B, then an optional vision model.
 
-The pass/kill bar is in [SPEC.md](SPEC.md).
+The pass/kill bar is in [SPEC.md](SPEC.md). Try the [six everyday Pixel journeys](docs/critical-user-journeys.md) for messaging, alarms, Maps, Calendar, Wi-Fi and a workout.
 
 ## Try it on your phone
 
@@ -125,7 +125,7 @@ In **Settings → Vision**, choose Gemini or an OpenAI-compatible HTTPS endpoint
 
 Unit tests include synthetic Clock, messaging and X layouts, routing, prompt scoring, speech callbacks, write checks and stubbed vision responses.
 
-For device tests, use a dedicated ARM64 Android 15 Google Play emulator in English with Google Clock, Settings and two disabled sample alarms. The suite temporarily enables Skyfall accessibility, operates a sample alarm, and types into a local test form. Import Andy into the debug app first to include real inference. Check instrumentation status for skipped prerequisites.
+For device tests, use a dedicated ARM64 Android 15 Google Play emulator in English with Google Clock, Settings and two disabled sample alarms. The suite temporarily enables Skyfall accessibility, operates a sample alarm, and types into a local test form. Import Andy into the debug app first to include real inference. Check instrumentation status for skipped prerequisites. See [running the journeys](docs/critical-user-journeys.md#run-the-android-checks) for the opt-in Maps search and Wi-Fi answer checks.
 
 ```bash
 ./gradlew assembleDebug assembleDebugAndroidTest

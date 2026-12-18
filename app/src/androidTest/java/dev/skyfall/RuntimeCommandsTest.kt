@@ -55,6 +55,31 @@ class RuntimeCommandsTest {
     }
 
     @Test
+    fun cancelAtSendPreservesDraftAndLeavesOutboxEmpty() = withMessageTarget { target ->
+        val draft = "Running ten minutes late"
+        target.run("type $draft and send a message")
+        val typePreview = target.awaitHold()
+        assertTrue(typePreview.contains(draft))
+        val sendPreview = target.awaitHold(previous = typePreview)
+        assertTrue(sendPreview.contains("send", ignoreCase = true))
+        target.onScreen {
+            assertEquals(draft, it.field.text.toString())
+            assertTrue(it.result.text.isEmpty())
+            target.runtime.requestStop()
+        }
+
+        val steps = target.finish()
+        assertEquals(listOf("type", "tap"), steps.map { it.tool })
+        assertTrue(steps.first().executed)
+        assertFalse(steps.last().executed)
+        assertEquals("cancelled", steps.last().detail)
+        target.onScreen {
+            assertEquals(draft, it.field.text.toString())
+            assertTrue(it.result.text.isEmpty())
+        }
+    }
+
+    @Test
     fun accessibilityShortcutCancelsPendingWrite() = withMessageTarget { target ->
         target.run("type do not insert this")
         target.awaitHold()
