@@ -10,6 +10,7 @@ object ToolCallParser {
 
     fun parse(raw: String): ParseOutcome {
         val calls = ArrayList<ParsedToolCall>()
+        calls += lineCalls(raw)
         calls += gemmaCalls(raw)
         val slices = slices(raw)
         if (slices.isEmpty() && calls.isEmpty()) {
@@ -62,6 +63,7 @@ object ToolCallParser {
             "back" -> args.isEmpty()
             "openApp" -> args.keys == setOf("name") && takeText("name", allowBlank = false)
             "answer" -> args.keys == setOf("text") && takeText("text", allowBlank = false)
+            "done" -> args.isEmpty()
             else -> false
         }
         return if (ok) ParsedToolCall(tool, normalized) else null
@@ -77,8 +79,45 @@ object ToolCallParser {
         "back" -> AgentAction.Back
         "openApp" -> AgentAction.OpenApp(call.arguments.getValue("name"))
         "answer" -> AgentAction.Answer(call.arguments.getValue("text"))
+        "done" -> AgentAction.Done
         else -> error("unknown tool ${call.name}")
     }
+
+    private val actionLine = Regex(
+        """^(tap|type|scroll|back|open_app|done|answer)\b\s*(.*)$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** `tap 2` / `type 5 how are you` / `open_app Clock`, one action per line. */
+    private fun lineCalls(raw: String): List<ParsedToolCall> = raw.lineSequence().mapNotNull { source ->
+        val match = actionLine.matchEntire(source.trim()) ?: return@mapNotNull null
+        val name = match.groupValues[1].lowercase()
+        val rest = match.groupValues[2].trim()
+        val args: Map<String, Any?> = when (name) {
+            "tap" -> {
+                val id = rest.toIntOrNull() ?: return@mapNotNull null
+                mapOf("nodeId" to id)
+            }
+            "type" -> {
+                val split = rest.split(Regex("\\s+"), limit = 2)
+                val id = split.firstOrNull()?.toIntOrNull()
+                if (id != null && split.size == 2) mapOf("nodeId" to id, "text" to split[1])
+                else mapOf("nodeId" to 0, "text" to rest)
+            }
+            "scroll" -> mapOf("direction" to rest)
+            "back", "done" -> emptyMap()
+            "open_app" -> {
+                if (rest.isBlank()) return@mapNotNull null
+                mapOf("name" to rest)
+            }
+            "answer" -> {
+                if (rest.isBlank()) return@mapNotNull null
+                mapOf("text" to rest)
+            }
+            else -> return@mapNotNull null
+        }
+        validate(name, args)
+    }.toList()
 
     private val gemmaCall = Regex("""call:([A-Za-z_][A-Za-z0-9_]*)\{([^{}]*)\}""")
 

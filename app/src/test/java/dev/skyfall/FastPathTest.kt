@@ -26,11 +26,28 @@ class FastPathTest {
             FastPath.splitClauses("Open Clock and tap Alarm"),
         )
         assertEquals(listOf("Go back"), FastPath.splitClauses("Go back"))
+        assertEquals(
+            listOf("open the clock", "open the world clock"),
+            FastPath.splitClauses("open the clock and the world clock"),
+        )
+        assertEquals(listOf("open network and internet"), FastPath.splitClauses("open network and internet"))
+        assertEquals(
+            listOf("open X", "tap compose", "type how amazing Skyfall is", "tap post"),
+            FastPath.splitClauses("write a post on X saying how amazing Skyfall is"),
+        )
+        assertEquals(
+            listOf("open x", "tap compose"),
+            FastPath.splitClauses("write a post on x"),
+        )
     }
 
     @Test
     fun routesObviousActionsWithoutAModel() {
         assertEquals(AgentAction.OpenApp("Settings"), FastPath.match("Open Settings", emptyList()))
+        assertEquals(
+            AgentAction.OpenApp("Settings"),
+            FastPath.match("Open Settings", listOf(node(1, "Settings"))),
+        )
         assertEquals(AgentAction.OpenApp("Settings"), FastPath.match("please open the Settings app", emptyList()))
         assertEquals(AgentAction.OpenApp("com.spotify.music"), FastPath.match("launch com.spotify.music", emptyList()))
         assertEquals(AgentAction.Back, FastPath.match("Go back", emptyList()))
@@ -100,6 +117,40 @@ class FastPathTest {
             FastPath.match("type meet me in the park in Search", nodes),
         )
         assertNull(FastPath.match("type hello in Search", listOf(node(2, "Search"))))
+        assertEquals(
+            AgentAction.Type(1, "how are you"),
+            FastPath.match("type how are you", listOf(node(1, "Message", editable = true, focused = true))),
+        )
+        assertEquals(
+            AgentAction.Type(1, "how are you"),
+            FastPath.match("type how are you", listOf(node(1, "Message", editable = true))),
+        )
+    }
+
+    @Test
+    fun sendAndFuzzyOpenHitVisibleRows() {
+        val clock = listOf(
+            node(1, "Alarms", selected = true, role = "tab"),
+            node(2, "Clock", role = "tab"),
+            node(3, "Timer", role = "tab"),
+            node(4, "Stopwatch", role = "tab"),
+            node(9, "Bedtime", role = "tab"),
+        )
+        assertEquals(AgentAction.Tap(2), FastPath.match("open world clock", clock))
+        assertEquals(AgentAction.Tap(3), FastPath.match("open timers", clock))
+        assertEquals(AgentAction.Tap(1), FastPath.match("open alarms", clock))
+        assertEquals(AgentAction.Tap(4), FastPath.match("open stopwatch", clock))
+        assertEquals(AgentAction.Tap(9), FastPath.match("open bedtime", clock))
+        val composer = listOf(node(11, "New post", role = "button"))
+        assertEquals(AgentAction.Tap(11), FastPath.match("tap compose", composer))
+        val chats = listOf(node(7, "Marc"), node(8, "Anna"))
+        assertEquals(AgentAction.Tap(7), FastPath.match("open Mark's chat", chats))
+        val chat = listOf(
+            node(5, "Message", editable = true, focused = true),
+            node(6, "Send"),
+        )
+        assertEquals(AgentAction.Tap(6), FastPath.match("click send", chat))
+        assertEquals(AgentAction.Tap(6), FastPath.match("send message", chat))
     }
 
     @Test
@@ -115,6 +166,9 @@ class FastPathTest {
         text: String,
         editable: Boolean = false,
         contentDescription: String = "",
+        focused: Boolean = false,
+        selected: Boolean = false,
+        role: String = "button",
     ) = UiNode(
         id = id,
         className = if (editable) "EditText" else "Button",
@@ -123,5 +177,8 @@ class FastPathTest {
         clickable = true,
         editable = editable,
         scrollable = false,
+        focused = focused,
+        selected = selected,
+        role = if (editable) "field" else role,
     )
 }

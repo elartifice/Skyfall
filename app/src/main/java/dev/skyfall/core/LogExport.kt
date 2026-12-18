@@ -41,6 +41,9 @@ object LogExport {
                             "executed" to step.executed,
                             "pass" to step.pass,
                             "detail" to step.detail,
+                            "prompt" to step.prompt,
+                            "raw" to step.raw,
+                            "parsed" to step.parsed,
                         )
                     },
                 )

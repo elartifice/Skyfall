@@ -12,5 +12,7 @@ captures/
 *.keystore
 skyfall-release-signing.txt
 *.litertlm
+*.gguf
+third_party/
 .externalNativeBuild/
 .DS_Store

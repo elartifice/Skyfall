@@ -15,7 +15,7 @@ private data class ReleaseSigning(
 
 private fun envText(name: String): String = System.getenv(name)?.trim().orEmpty()
 
-// CI passes the keystore as base64. Absent locally, release builds use the debug key.
+// CI passes the keystore as base64. Release builds never fall back to the debug key.
 private val releaseSigning: ReleaseSigning? = run {
     val encoded = envText("SKYFALL_KEYSTORE_BASE64")
     val storePassword = envText("SKYFALL_KEYSTORE_PASSWORD")
@@ -71,6 +71,7 @@ private fun skyfallVersionCode(): Int {
 android {
     namespace = "dev.skyfall"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "dev.skyfall"
@@ -78,8 +79,24 @@ android {
         targetSdk = 35
         versionCode = skyfallVersionCode()
         versionName = envText("SKYFALL_VERSION_NAME").ifEmpty { "0.1.${skyfallVersionCode()}" }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += "arm64-v8a"
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DLLAMA_SRC=${rootProject.projectDir}/third_party/llama.cpp",
+                    "-DANDROID_STL=c++_shared",
+                )
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 
@@ -98,10 +115,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (releaseSigning != null) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (releaseSigning != null) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }
@@ -149,11 +164,34 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.code.gson:gson:2.14.0")
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("org.robolectric:robolectric:4.14.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     implementation("androidx.compose.ui:ui-tooling-preview")
+
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+}
+
+val llamaHeader = rootProject.layout.projectDirectory.file("third_party/llama.cpp/include/llama.h")
+tasks.register<Exec>("fetchLlama") {
+    onlyIf { !llamaHeader.asFile.exists() }
+    commandLine(
+        "git", "clone", "--depth", "1", "--branch", "b13465",
+        "https://github.com/ggml-org/llama.cpp.git",
+        rootProject.layout.projectDirectory.dir("third_party/llama.cpp").asFile.absolutePath,
+    )
+}
+tasks.named("preBuild").configure { dependsOn("fetchLlama") }
+
+tasks.matching { it.name == "assembleRelease" || it.name == "packageRelease" }.configureEach {
+    doFirst {
+        if (releaseSigning == null) {
+            error("Release builds are signed with the skyfall release key (CN=Skyfall Release). Debug keys are not used.")
+        }
+    }
 }

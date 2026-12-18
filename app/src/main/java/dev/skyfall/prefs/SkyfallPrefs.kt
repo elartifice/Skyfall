@@ -1,16 +1,9 @@
 package dev.skyfall.prefs
 
 import android.content.Context
-import dev.skyfall.core.RoutingConfig
 
 class SkyfallPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("skyfall", Context.MODE_PRIVATE)
-
-    var useGpu: Boolean
-        get() = prefs.getBoolean(KEY_GPU, RoutingConfig.DEFAULT_USE_GPU)
-        set(value) {
-            prefs.edit().putBoolean(KEY_GPU, value).apply()
-        }
 
     var vlmApiKey: String
         get() = prefs.getString(KEY_VLM, "").orEmpty()
@@ -75,7 +68,6 @@ class SkyfallPrefs(context: Context) {
         const val DEFAULT_OPENAI_BASE = "https://api.openai.com"
         const val UNSET = Int.MIN_VALUE
 
-        private const val KEY_GPU = "use_gpu"
         private const val KEY_VLM = "vlm_key"
         private const val KEY_PROVIDER = "vlm_provider"
         private const val KEY_MODEL = "vlm_model"

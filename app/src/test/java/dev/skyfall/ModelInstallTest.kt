@@ -18,11 +18,12 @@ class ModelInstallTest {
     @Test
     fun downloadUrlIsThePublicLitertFile() {
         assertEquals(
-            "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
+            "https://huggingface.co/corbanyax/andy-select-v2-2b-GGUF/resolve/main/andy-select-v2-2b-Q4_K_M.gguf",
             ModelInstall.DOWNLOAD_URL,
         )
-        assertEquals("2.5 GB, use Wi-Fi", ModelInstall.WIFI_NOTE)
-        assertEquals("gemma-4-E2B-it.litertlm.partial", ModelInstall.STAGING_FILE_NAME)
+        assertEquals("1.3 GB, use Wi-Fi", ModelInstall.WIFI_NOTE)
+        assertEquals("andy-select-v2-2b-Q4_K_M.gguf.partial", ModelInstall.STAGING_FILE_NAME)
+        assertEquals(RoutingConfig.MODEL_SHA256, "afb36dcb994073a2009763c6964f4055e7db576922f7e32249170cb106a6441a")
     }
 
     @Test

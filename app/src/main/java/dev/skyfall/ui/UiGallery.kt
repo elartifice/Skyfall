@@ -21,7 +21,7 @@ internal fun sampleConversation(): List<CommandRun> = listOf(
                 tool = "answer",
                 args = mapOf("text" to "Clock is open on the Alarm tab."),
                 detail = "Clock is open on the Alarm tab.",
-                path = Paths.GEMMA,
+                path = Paths.ANDY,
                 totalMs = 640,
             ),
         ),
@@ -64,7 +64,7 @@ internal fun sampleStatus(phase: ModelStatus.Phase = ModelStatus.Phase.READY) = 
     phase = phase,
     backendLabel = "CPU",
     detail = if (phase == ModelStatus.Phase.READY) "Ready" else "Model file not loaded",
-    modelPath = "/sdcard/Android/data/dev.skyfall/files/models/gemma-4-E2B-it.litertlm",
+    modelPath = "/sdcard/Android/data/dev.skyfall/files/models/andy-select-v2-2b-Q4_K_M.gguf",
 )
 
 internal fun sampleVision() = VisionDraft(
@@ -167,24 +167,18 @@ internal fun GallerySettings(dark: Boolean) {
             accessOn = true,
             status = sampleStatus(),
             transfer = ModelTransfer(),
-            useGpu = false,
             vision = sampleVision(),
             update = sampleUpdate(),
             busy = false,
             runs = emptyList(),
-            selfTest = emptyList(),
             note = "",
             onBack = {},
             onAccess = {},
-            onGpu = {},
             onDownload = {},
             onImport = {},
             onVision = {},
             onCheckUpdate = {},
             onStartUpdate = {},
-            onRun = {},
-            onRunAll = {},
-            onSelfTest = {},
             onExport = {},
         )
     }

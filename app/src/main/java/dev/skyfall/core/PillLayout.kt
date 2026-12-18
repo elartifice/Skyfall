@@ -30,6 +30,16 @@ object PillLayout {
         return x.coerceIn(inset, max)
     }
 
+    /**
+     * Default top of the pill, low enough that it does not cover the app's top bar
+     * and high enough to clear a bottom tab row.
+     */
+    fun restingY(screenHeight: Int, pillHeight: Int, minY: Int, bottomInsetPx: Int): Int {
+        if (screenHeight <= 0) return minY
+        val preferred = (screenHeight * 0.62f).toInt()
+        return clampY(preferred, pillHeight, screenHeight, minY, bottomInsetPx)
+    }
+
     fun clampY(y: Int, height: Int, screenHeight: Int, minY: Int, bottomInsetPx: Int): Int {
         if (screenHeight <= 0) return y
         val span = height.coerceAtLeast(0)

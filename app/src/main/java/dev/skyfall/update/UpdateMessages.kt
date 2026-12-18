@@ -6,7 +6,7 @@ import java.io.File
 object UpdatePaths {
     const val APK_FILE_NAME = "skyfall-update.apk"
 
-    /** Cache file only. The Gemma weights live under getExternalFilesDir()/models and are not this path. */
+    /** Cache file only. The Andy-Select file lives under getExternalFilesDir()/models and is not this path. */
     fun apkFile(cacheDir: File): File = File(cacheDir, APK_FILE_NAME)
 
     fun touchesModel(file: File, modelFile: File): Boolean {
