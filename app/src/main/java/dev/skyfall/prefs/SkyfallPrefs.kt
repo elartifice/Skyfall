@@ -36,6 +36,12 @@ class SkyfallPrefs(context: Context) {
             prefs.edit().putString(KEY_BASE, value.trim()).apply()
         }
 
+    var continuousVoice: Boolean
+        get() = prefs.getBoolean(KEY_CONTINUOUS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CONTINUOUS, value).apply()
+        }
+
     /** System download id, or -1. Committed so a process death can still finish the move. */
     var modelDownloadId: Long
         get() = prefs.getLong(KEY_DOWNLOAD, -1L)
@@ -60,5 +66,6 @@ class SkyfallPrefs(context: Context) {
         private const val KEY_MODEL = "vlm_model"
         private const val KEY_BASE = "vlm_base"
         private const val KEY_DOWNLOAD = "model_download_id"
+        private const val KEY_CONTINUOUS = "continuous_voice"
     }
 }

@@ -1,13 +1,9 @@
 package dev.skyfall.ui
 
 import android.Manifest
-import android.content.Intent
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,11 +26,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -59,34 +59,44 @@ fun SkyfallScreen() {
     var page by remember { mutableStateOf(Page.Control) }
     var accessOn by remember { mutableStateOf(runtime.accessibilityEnabled()) }
     var command by remember { mutableStateOf("") }
-    var listening by remember { mutableStateOf(false) }
+    var dictateAfterGrant by remember { mutableStateOf(false) }
+    var seenMicPrompt by remember { mutableIntStateOf(0) }
     val status by runtime.modelStatus.collectAsState()
     val transfer by runtime.modelTransfer.collectAsState()
     val runs by runtime.runs.collectAsState()
     val selfTest by runtime.selfTest.collectAsState()
     val busy by runtime.busy.collectAsState()
     val note by runtime.note.collectAsState()
-    val speech = remember { SpeechSession(context) }
+    val listening by runtime.listening.collectAsState()
+    val heard by runtime.heard.collectAsState()
+    val micPrompt by runtime.micPrompt.collectAsState()
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) accessOn = runtime.accessibilityEnabled()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            speech.stop()
-        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(heard) {
+        if (heard.isNotBlank()) command = heard
     }
 
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            listening = true
-            speech.start(
-                onText = { command = it },
-                onError = { listening = false },
-                onEnd = { listening = false },
-            )
+        val activity = context as? Activity
+        if (granted && dictateAfterGrant) {
+            dictateAfterGrant = false
+            runtime.startDictation()
+        } else {
+            runtime.onMicResult(granted, activity)
+        }
+    }
+
+    LaunchedEffect(micPrompt) {
+        if (micPrompt > seenMicPrompt) {
+            seenMicPrompt = micPrompt
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -124,16 +134,11 @@ fun SkyfallScreen() {
                     onImport = { runtime.importModel(it) },
                     onVoice = {
                         if (listening) {
-                            speech.stop()
-                            listening = false
+                            runtime.stopVoice()
                         } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            listening = true
-                            speech.start(
-                                onText = { command = it },
-                                onError = { listening = false },
-                                onEnd = { listening = false },
-                            )
+                            runtime.startDictation()
                         } else {
+                            dictateAfterGrant = true
                             micPermission.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
@@ -244,6 +249,26 @@ private fun ControlPage(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { if (!busy) onRun() }),
             minLines = 2,
+        )
+        var continuous by remember { mutableStateOf(runtime.prefs.continuousVoice) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Continuous voice")
+            Switch(
+                checked = continuous,
+                onCheckedChange = {
+                    continuous = it
+                    runtime.prefs.continuousVoice = it
+                },
+            )
+        }
+        Text(
+            "After a command, listen again until you say stop or para, tap Stop, or stay quiet for 30 seconds.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onVoice) { Text(if (listening) "Stop voice" else "Voice") }
@@ -392,53 +417,3 @@ private fun passLabel(pass: Boolean?): String = when (pass) {
     null -> "not judged"
 }
 
-private class SpeechSession(private val context: android.content.Context) {
-    private var recognizer: SpeechRecognizer? = null
-
-    fun start(onText: (String) -> Unit, onError: (String) -> Unit, onEnd: () -> Unit) {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            onError("Speech recognition is not available on this device")
-            onEnd()
-            return
-        }
-        stop()
-        val session = SpeechRecognizer.createSpeechRecognizer(context)
-        recognizer = session
-        session.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(results: Bundle?) {
-                deliver(results, onText)
-                onEnd()
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) = deliver(partialResults, onText)
-            override fun onError(error: Int) {
-                onError("speech error $error")
-                onEnd()
-            }
-
-            override fun onReadyForSpeech(params: Bundle?) = Unit
-            override fun onBeginningOfSpeech() = Unit
-            override fun onRmsChanged(rmsdB: Float) = Unit
-            override fun onBufferReceived(buffer: ByteArray?) = Unit
-            override fun onEndOfSpeech() = Unit
-            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-        })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        }
-        session.startListening(intent)
-    }
-
-    fun stop() {
-        runCatching { recognizer?.stopListening() }
-        runCatching { recognizer?.destroy() }
-        recognizer = null
-    }
-
-    private fun deliver(bundle: Bundle?, onText: (String) -> Unit) {
-        val text = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-        if (!text.isNullOrBlank()) onText(text)
-    }
-}

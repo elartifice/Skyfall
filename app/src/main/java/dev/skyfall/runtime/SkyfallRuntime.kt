@@ -1,12 +1,19 @@
 package dev.skyfall.runtime
 
+import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.util.Log
+import androidx.core.content.ContextCompat
 import dev.skyfall.access.SkyfallAccessibilityService
 import dev.skyfall.agent.SkyfallAgent
 import dev.skyfall.core.AgentAction
@@ -27,6 +34,9 @@ import dev.skyfall.model.ModelDownloader
 import dev.skyfall.model.ModelStatus
 import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
+import dev.skyfall.ui.MainActivity
+import dev.skyfall.voice.ListeningService
+import dev.skyfall.voice.SkyfallVoice
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -77,6 +87,43 @@ class SkyfallRuntime(context: Context) {
 
     private val _note = MutableStateFlow("")
     val note: StateFlow<String> = _note
+
+    private val _listening = MutableStateFlow(false)
+    val listening: StateFlow<Boolean> = _listening
+
+    private val _heard = MutableStateFlow("")
+    val heard: StateFlow<String> = _heard
+
+    private val _micPrompt = MutableStateFlow(0)
+    val micPrompt: StateFlow<Int> = _micPrompt
+
+    private val main = Handler(Looper.getMainLooper())
+    private var resumed = false
+    private var micHeld = false
+    private var micRequested = false
+    private var pendingCommand = false
+    private var pendingReturn = false
+    private var voiceCommand = false
+    private var armActivity: Activity? = null
+
+    private val voice = SkyfallVoice(
+        context = app,
+        main = main,
+        continuous = { prefs.continuousVoice },
+        onListening = { active, partial ->
+            _listening.value = active
+            if (active && service != null) {
+                _overlay.value = OverlayUi(true, "Listening", partial.ifBlank { listenHint() }, null, false)
+            }
+        },
+        onDictated = { text -> _heard.value = text },
+        onCommand = { text ->
+            voiceCommand = true
+            runUtterance(text, fromVoice = true)
+        },
+        onIdle = { releaseMic() },
+        onMicDenied = { noteMic() },
+    )
 
     private val agent = SkyfallAgent(
         port = DeviceBridge(),
@@ -129,12 +176,99 @@ class SkyfallRuntime(context: Context) {
     fun requestStop() {
         stop.set(true)
         cancelTick.incrementAndGet()
-        _overlay.value = _overlay.value.copy(title = "Stopping", countdownSec = null, subtitle = "Cancelled")
+        pendingCommand = false
+        voice.stop()
+        if (_busy.value) {
+            _overlay.value = _overlay.value.copy(title = "Stopping", countdownSec = null, subtitle = "Cancelled")
+        } else {
+            stop.set(false)
+            showIdle()
+        }
     }
 
-    fun runUtterance(utterance: String, evalId: String? = null) {
+    fun stopVoice() {
+        pendingCommand = false
+        pendingReturn = false
+        voice.stop()
+    }
+
+    fun startDictation() {
+        if (_busy.value) return
+        if (voice.active) {
+            voice.stop()
+            return
+        }
+        if (!micGranted()) {
+            requestMicPrompt()
+            return
+        }
+        if (!holdMic()) return
+        voice.startDictation()
+    }
+
+    /** Accessibility button, shortcut, or a tap on the status pill. */
+    fun startCommandVoice() {
+        if (_busy.value || voice.active || pendingCommand) return
+        if (!micGranted()) {
+            pendingCommand = true
+            pendingReturn = !resumed
+            requestMicPrompt()
+            if (!resumed) launchSelf()
+            return
+        }
+        if (!micHeld && !resumed) {
+            pendingCommand = true
+            pendingReturn = true
+            launchSelf()
+            return
+        }
+        if (!micHeld && !holdMic()) {
+            pendingCommand = true
+            pendingReturn = !resumed
+            launchSelf()
+            return
+        }
+        voice.startCommand()
+    }
+
+    fun onActivityResume(activity: Activity) {
+        resumed = true
+        if (!pendingCommand || !micGranted()) return
+        armActivity = activity
+        if (micHeld) {
+            finishArm()
+            return
+        }
+        holdMic()
+    }
+
+    /** ListeningService calls this after startForeground, while the activity is still visible. */
+    fun onMicServiceReady() {
+        micHeld = true
+        micRequested = true
+        if (pendingCommand) finishArm()
+    }
+
+    fun onActivityPause() {
+        resumed = false
+    }
+
+    fun onMicResult(granted: Boolean, activity: Activity?) {
+        if (!granted) {
+            pendingCommand = false
+            pendingReturn = false
+            _note.value = "Microphone permission is required to listen."
+            return
+        }
+        if (pendingCommand) onActivityResume(activity ?: return)
+    }
+
+    fun runUtterance(utterance: String, evalId: String? = null, fromVoice: Boolean = false) {
         val text = utterance.trim()
-        if (text.isEmpty() || _busy.value) return
+        if (text.isEmpty() || _busy.value) {
+            if (fromVoice) finishVoiceCommand()
+            return
+        }
         scope.launch {
             _busy.value = true
             stop.set(false)
@@ -157,7 +291,7 @@ class SkyfallRuntime(context: Context) {
             } finally {
                 _busy.value = false
                 stop.set(false)
-                showIdle()
+                if (fromVoice) finishVoiceCommand() else showIdle()
             }
         }
     }
@@ -224,6 +358,7 @@ class SkyfallRuntime(context: Context) {
     }
 
     private fun showIdle() {
+        if (voice.active || _listening.value) return
         _overlay.value = OverlayUi(
             visible = service != null,
             title = "Idle",
@@ -231,6 +366,68 @@ class SkyfallRuntime(context: Context) {
             countdownSec = null,
             busy = false,
         )
+    }
+
+    private fun finishVoiceCommand() {
+        voiceCommand = false
+        if (stop.get()) {
+            voice.stop()
+            showIdle()
+            return
+        }
+        voice.onCommandFinished()
+        if (!voice.active) showIdle()
+    }
+
+    private fun listenHint(): String = if (prefs.continuousVoice) "Continuous · say stop or para" else "Say a command"
+
+    private fun micGranted(): Boolean =
+        ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestMicPrompt() {
+        _micPrompt.value += 1
+    }
+
+    private fun holdMic(): Boolean {
+        if (micHeld) return true
+        return try {
+            ListeningService.start(app)
+            micRequested = true
+            true
+        } catch (error: Throwable) {
+            Log.w(TAG, "could not start microphone service", error)
+            false
+        }
+    }
+
+    private fun finishArm() {
+        if (!pendingCommand) return
+        pendingCommand = false
+        voice.startCommand()
+        if (pendingReturn) {
+            pendingReturn = false
+            armActivity?.moveTaskToBack(true)
+        }
+    }
+
+    private fun releaseMic() {
+        if (voice.active || voiceCommand) return
+        if (!micHeld && !micRequested) return
+        micHeld = false
+        micRequested = false
+        runCatching { ListeningService.stop(app) }
+    }
+
+    private fun launchSelf() {
+        app.startActivity(
+            Intent(app, MainActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            ),
+        )
+    }
+
+    private fun noteMic() {
+        _note.value = "Allow the microphone, then tap the pill again."
     }
 
     private fun unavailable(command: String) = StepLog(
@@ -299,4 +496,7 @@ class SkyfallRuntime(context: Context) {
         }
     }
 
+    private companion object {
+        const val TAG = "Skyfall"
+    }
 }

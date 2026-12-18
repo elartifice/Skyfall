@@ -68,6 +68,7 @@ object FastPath {
 
         openPattern.matchEntire(collapsed)?.let { match ->
             val name = stripAppFluff(match.groupValues[1])
+            SettingsIntents.resolve(name)?.let { return AgentAction.OpenSettings(it) }
             if (name.isBlank() || connector.containsMatchIn(name)) return null
             return AgentAction.OpenApp(name)
         }
@@ -99,22 +100,35 @@ object FastPath {
             val labels = listOf(node.text, node.contentDescription).map { norm(it) }.filter { it.isNotBlank() }
             var quality = 0
             for (label in labels) {
-                val score = when {
-                    label == q -> 100
-                    label.startsWith(q) || (q.startsWith(label) && label.length >= 4) -> 80
-                    q.length >= 3 && (label.contains(q) || (q.contains(label) && label.length >= 4)) -> 60
-                    else -> 0
-                }
+                val score = scoreLabel(label, q)
                 if (score > quality) quality = score
             }
             if (quality == 0) null else Hit(quality, node)
         }
         if (hits.isEmpty()) return null
         val top = hits.maxOf { it.quality }
-        val winners = hits.filter { it.quality == top }
+        var winners = hits.filter { it.quality == top }
+        val clickable = winners.filter { it.node.clickable || it.node.editable }
+        if (clickable.isNotEmpty() && (clickable.size == 1 || top >= 90)) winners = clickable
         val distinctIds = winners.map { it.node.id }.distinct()
         if (distinctIds.size > 1 && top < 100) return null
         return winners.first().node
+    }
+
+    private fun scoreLabel(label: String, query: String): Int = when {
+        label == query -> 100
+        label == "${query}s" || label == "${query}es" -> 96
+        label.startsWith("$query ") && suffixWord(label.removePrefix("$query ")) -> 92
+        label.startsWith(query) && label.length <= query.length + 3 -> 90
+        query.startsWith(label) && label.length >= 4 -> 80
+        query.length >= 3 && label.split(" ").any { it == query || it == "${query}s" } -> 70
+        query.length >= 3 && label.contains(query) -> 60
+        else -> 0
+    }
+
+    private fun suffixWord(rest: String): Boolean {
+        val first = rest.substringBefore(' ')
+        return first in setOf("tab", "button", "icon", "page", "screen")
     }
 
     private fun stripAppFluff(name: String): String {

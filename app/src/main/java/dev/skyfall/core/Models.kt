@@ -67,6 +67,7 @@ sealed class AgentAction {
         is Type -> "type($nodeId, $text)"
         is Back -> "back()"
         is OpenApp -> "openApp($name)"
+        is OpenSettings -> "openSettings($intentAction)"
         is Answer -> "answer($text)"
     }
 
@@ -93,6 +94,11 @@ sealed class AgentAction {
     data class OpenApp(val name: String) : AgentAction() {
         override val tool = "openApp"
         override val args = mapOf("name" to name)
+    }
+
+    data class OpenSettings(val intentAction: String) : AgentAction() {
+        override val tool = "openSettings"
+        override val args = mapOf("action" to intentAction)
     }
 
     data class Answer(val text: String) : AgentAction() {
