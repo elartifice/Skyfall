@@ -25,6 +25,8 @@ import dev.skyfall.core.LogExport
 import dev.skyfall.core.RouterPrompt
 import dev.skyfall.core.StandardEval
 import dev.skyfall.core.StepLog
+import dev.skyfall.core.TranscriptHold
+import dev.skyfall.core.VoiceLevel
 import dev.skyfall.core.UiNode
 import dev.skyfall.core.VisionAnswer
 import dev.skyfall.core.VisionFallback
@@ -32,6 +34,7 @@ import dev.skyfall.model.HttpVisionFallback
 import dev.skyfall.model.LiteRtLmBackend
 import dev.skyfall.model.ModelDownloader
 import dev.skyfall.model.ModelStatus
+import dev.skyfall.R
 import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
 import dev.skyfall.ui.MainActivity
@@ -42,6 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +59,10 @@ data class OverlayUi(
     val subtitle: String = "",
     val countdownSec: Int? = null,
     val busy: Boolean = false,
+    /** Exact recognizer text. Empty collapses the pill back to the chip. */
+    val transcript: String = "",
+    val listening: Boolean = false,
+    val level: Float = 0f,
 )
 
 class SkyfallRuntime(context: Context) {
@@ -97,6 +105,14 @@ class SkyfallRuntime(context: Context) {
     private val _micPrompt = MutableStateFlow(0)
     val micPrompt: StateFlow<Int> = _micPrompt
 
+    private val _level = MutableStateFlow(0f)
+    val voiceLevel: StateFlow<Float> = _level
+
+    /** Latest recognizer string, untrimmed. [transcriptFinalAt] is set only for a final result. */
+    private var transcript = ""
+    private var transcriptFinalAt: Long? = null
+    private var collapseTranscript: Job? = null
+
     private val main = Handler(Looper.getMainLooper())
     private var resumed = false
     private var micHeld = false
@@ -110,11 +126,7 @@ class SkyfallRuntime(context: Context) {
     private val voice = SkyfallVoice(
         context = app,
         main = main,
-        onListening = { active, transcript ->
-            _listening.value = active
-            if (transcript.isNotBlank()) _heard.value = transcript
-            if (active) showOverlay("Listening", transcript.ifBlank { listenHint() })
-        },
+        onListening = { active, text -> onRecognizer(active, text) },
         onNotice = { text ->
             _note.value = text
             showOverlay(if (_listening.value) "Listening" else "Speech", text)
@@ -130,6 +142,11 @@ class SkyfallRuntime(context: Context) {
             showIdle()
         },
         onMicDenied = { noteMic() },
+        onLevel = { rms ->
+            val level = VoiceLevel.fromRms(rms)
+            _level.value = level
+            if (_listening.value) _overlay.value = _overlay.value.copy(level = level, listening = true)
+        },
     )
 
     private val agent = SkyfallAgent(
@@ -285,7 +302,7 @@ class SkyfallRuntime(context: Context) {
         if (!granted) {
             pendingCommand = false
             pendingReturn = false
-            _note.value = "Microphone permission is required to listen."
+            _note.value = app.getString(R.string.mic_required)
             return
         }
         if (pendingCommand) onActivityResume(activity ?: return)
@@ -390,6 +407,51 @@ class SkyfallRuntime(context: Context) {
         showOverlay("Idle", if (prefs.useGpu) "GPU" else "CPU")
     }
 
+    private fun onRecognizer(active: Boolean, text: String) {
+        _listening.value = active
+        if (!active) _level.value = 0f
+        val now = System.currentTimeMillis()
+        if (active && text.isEmpty()) {
+            val stillHeld = transcriptFinalAt != null &&
+                TranscriptHold.display(transcript, listening = false, transcriptFinalAt, now).isNotEmpty()
+            if (!stillHeld) {
+                collapseTranscript?.cancel()
+                transcript = ""
+                transcriptFinalAt = null
+                _heard.value = ""
+            }
+            showOverlay("Listening", listenHint())
+            return
+        }
+        if (active) {
+            collapseTranscript?.cancel()
+            transcript = text
+            transcriptFinalAt = null
+            _heard.value = text
+            showOverlay("Listening", listenHint())
+            return
+        }
+        if (text.isEmpty()) return
+        transcript = text
+        transcriptFinalAt = now
+        _heard.value = text
+        scheduleTranscriptCollapse(now)
+        _overlay.value = _overlay.value.copy(transcript = text, listening = false, level = 0f)
+    }
+
+    private fun scheduleTranscriptCollapse(finalAt: Long) {
+        collapseTranscript?.cancel()
+        collapseTranscript = scope.launch {
+            val wait = (finalAt + TranscriptHold.HOLD_MS) - System.currentTimeMillis()
+            if (wait > 0) delay(wait)
+            if (transcriptFinalAt != finalAt) return@launch
+            _overlay.value = _overlay.value.copy(transcript = "")
+        }
+    }
+
+    private fun shownTranscript(now: Long = System.currentTimeMillis()): String =
+        TranscriptHold.display(transcript, _listening.value, transcriptFinalAt, now)
+
     private fun showOverlay(
         title: String,
         subtitle: String,
@@ -402,6 +464,9 @@ class SkyfallRuntime(context: Context) {
             subtitle = subtitle,
             countdownSec = countdownSec,
             busy = busy,
+            transcript = shownTranscript(),
+            listening = _listening.value,
+            level = if (_listening.value) _level.value else 0f,
         )
     }
 
@@ -416,7 +481,7 @@ class SkyfallRuntime(context: Context) {
         if (!voice.active) showIdle()
     }
 
-    private fun listenHint(): String = "Say a command. Say stop or para when you are done."
+    private fun listenHint(): String = app.getString(R.string.listen_hint)
 
     private fun micGranted(): Boolean =
         ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -464,7 +529,7 @@ class SkyfallRuntime(context: Context) {
     }
 
     private fun noteMic() {
-        _note.value = "Allow the microphone, then tap the pill again."
+        _note.value = app.getString(R.string.mic_then_pill)
     }
 
     private fun unavailable(command: String) = StepLog(

@@ -49,6 +49,13 @@ class SkyfallPrefs(context: Context) {
             prefs.edit().putInt(KEY_PILL_Y, value).apply()
         }
 
+    /** First-run guide. Skip and finish both set this, then the chat screen stays. */
+    var onboardingDone: Boolean
+        get() = prefs.getBoolean(KEY_ONBOARDING, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ONBOARDING, value).apply()
+        }
+
     /** System download id, or -1. Committed so a process death can still finish the move. */
     var modelDownloadId: Long
         get() = prefs.getLong(KEY_DOWNLOAD, -1L)
@@ -76,5 +83,6 @@ class SkyfallPrefs(context: Context) {
         private const val KEY_DOWNLOAD = "model_download_id"
         private const val KEY_PILL_X = "pill_x"
         private const val KEY_PILL_Y = "pill_y"
+        private const val KEY_ONBOARDING = "onboarding_done"
     }
 }
