@@ -105,23 +105,30 @@ class SkyfallRuntime(context: Context) {
     private var pendingReturn = false
     private var voiceCommand = false
     private var armActivity: Activity? = null
+    private var pillDismissed = false
 
     private val voice = SkyfallVoice(
         context = app,
         main = main,
-        continuous = { prefs.continuousVoice },
-        onListening = { active, partial ->
+        onListening = { active, transcript ->
             _listening.value = active
-            if (active && service != null) {
-                _overlay.value = OverlayUi(true, "Listening", partial.ifBlank { listenHint() }, null, false)
-            }
+            if (transcript.isNotBlank()) _heard.value = transcript
+            if (active) showOverlay("Listening", transcript.ifBlank { listenHint() })
+        },
+        onNotice = { text ->
+            _note.value = text
+            showOverlay(if (_listening.value) "Listening" else "Speech", text)
         },
         onDictated = { text -> _heard.value = text },
         onCommand = { text ->
             voiceCommand = true
+            _heard.value = text
             runUtterance(text, fromVoice = true)
         },
-        onIdle = { releaseMic() },
+        onIdle = {
+            releaseMic()
+            showIdle()
+        },
         onMicDenied = { noteMic() },
     )
 
@@ -149,6 +156,7 @@ class SkyfallRuntime(context: Context) {
 
     fun detachService(connected: SkyfallAccessibilityService) {
         if (service === connected) service = null
+        pillDismissed = false
         _overlay.value = OverlayUi(visible = false)
     }
 
@@ -179,11 +187,31 @@ class SkyfallRuntime(context: Context) {
         pendingCommand = false
         voice.stop()
         if (_busy.value) {
-            _overlay.value = _overlay.value.copy(title = "Stopping", countdownSec = null, subtitle = "Cancelled")
+            showOverlay("Stopping", "Cancelled")
         } else {
             stop.set(false)
             showIdle()
         }
+    }
+
+    /** Accessibility button. Tap starts continuous listening, and taps again to stop. */
+    fun onAccessibilityButton() {
+        val wasHidden = pillDismissed
+        if (pillDismissed) pillDismissed = false
+        if (voice.active || pendingCommand) {
+            stopVoice()
+            showIdle()
+            return
+        }
+        if (wasHidden) showIdle()
+        startCommandVoice()
+    }
+
+    /** Hides the pill until the accessibility button is pressed again. */
+    fun dismissPill() {
+        pillDismissed = true
+        requestStop()
+        _overlay.value = _overlay.value.copy(visible = false)
     }
 
     fun stopVoice() {
@@ -316,7 +344,7 @@ class SkyfallRuntime(context: Context) {
             try {
                 for ((index, probe) in JsonSelfTest.probes.withIndex()) {
                     if (stop.get()) break
-                    _overlay.value = OverlayUi(true, "JSON self-test", "${index + 1}/${JsonSelfTest.probes.size} · $backendName", null, true)
+                    showOverlay("JSON self-test", "${index + 1}/${JsonSelfTest.probes.size} · $backendName", busy = true)
                     val response = withContext(Dispatchers.IO) {
                         backend.complete(RouterPrompt.system, probe.prompt)
                     }
@@ -359,12 +387,21 @@ class SkyfallRuntime(context: Context) {
 
     private fun showIdle() {
         if (voice.active || _listening.value) return
+        showOverlay("Idle", if (prefs.useGpu) "GPU" else "CPU")
+    }
+
+    private fun showOverlay(
+        title: String,
+        subtitle: String,
+        countdownSec: Int? = null,
+        busy: Boolean = false,
+    ) {
         _overlay.value = OverlayUi(
-            visible = service != null,
-            title = "Idle",
-            subtitle = if (prefs.useGpu) "GPU" else "CPU",
-            countdownSec = null,
-            busy = false,
+            visible = service != null && !pillDismissed,
+            title = title,
+            subtitle = subtitle,
+            countdownSec = countdownSec,
+            busy = busy,
         )
     }
 
@@ -379,7 +416,7 @@ class SkyfallRuntime(context: Context) {
         if (!voice.active) showIdle()
     }
 
-    private fun listenHint(): String = if (prefs.continuousVoice) "Continuous · say stop or para" else "Say a command"
+    private fun listenHint(): String = "Say a command. Say stop or para when you are done."
 
     private fun micGranted(): Boolean =
         ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -479,10 +516,9 @@ class SkyfallRuntime(context: Context) {
                 val left = deadline - System.currentTimeMillis()
                 if (left <= 0) break
                 if (cancelTick.get() != token || stop.get()) return false
-                _overlay.value = OverlayUi(
-                    visible = true,
-                    title = "Confirm",
-                    subtitle = action.display(),
+                showOverlay(
+                    "Confirm",
+                    action.display(),
                     countdownSec = ((left + 999) / 1000).toInt(),
                     busy = true,
                 )
@@ -492,7 +528,7 @@ class SkyfallRuntime(context: Context) {
         }
 
         override fun overlay(title: String, subtitle: String, countdownSec: Int?) {
-            _overlay.value = OverlayUi(true, title, subtitle, countdownSec, busy = true)
+            showOverlay(title, subtitle, countdownSec, busy = true)
         }
     }
 

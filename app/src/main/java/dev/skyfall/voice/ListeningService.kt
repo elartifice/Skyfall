@@ -20,6 +20,9 @@ import dev.skyfall.SkyfallApp
  * only while an activity of ours is visible (the accessibility service is not
  * one of the while-in-use exemptions). Callers start this from the resumed
  * activity, then keep it up for the listening session.
+ *
+ * This service does not open an AudioRecord. SpeechRecognizer is the only
+ * capture; holding a second recorder here would starve it.
  */
 class ListeningService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
