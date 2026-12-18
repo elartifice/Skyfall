@@ -12,7 +12,7 @@ object ScreenQuestions {
     private val courtesy = Regex("""^(?:please |por favor |(?:can|could|would) you (?:please )?|puedes )+""")
     private val question = Regex(
         """^(?:what|whats|which|where|why|when|who|how|is|are|does|do (?:i|you|we|they)|describe|read|summari[sz]e|explain|tell me|""" +
-            """qu[eé]|cu[aá]l|cu[aá]nto|d[oó]nde|c[oó]mo|lee|resume|dime)$END""",
+            """(?:de )?qu[eé]|cu[aá]l|cu[aá]nt[ao]s?|d[oó]nde|c[oó]mo|lee|resume|dime)$END""",
     )
     private val overview = Regex(
         """(?:tell me )?(?:(?:what(?:'s|s| is| do (?:you|i) see| can you see)|describe|read|summari[sz]e) """ +
@@ -29,9 +29,13 @@ object ScreenQuestions {
             """what (?:do|can|should) i (?:tap|press|click|open)|what(?:'s| is) (?:the |a )?(?:best )?way to|""" +
             """c[oó]mo (?!se ve$END|se ven$END|es$END|son$END|luce$END)\p{L}+|d[oó]nde (?:puedo|encuentro|debo))$END""",
     )
-    private val visual = Regex(
-        """$START(?:screen|display|screenshot|photos?|pictures?|images?|colou?rs?|icons?|menu|on here|shown here|""" +
-            """pantalla|foto|imagen|icono|menú|aqu[ií])$END""",
+    // A general question about colours, photos or a menu is not permission to send a screenshot.
+    private val visualReference = Regex(
+        """$START(?:(?:on|in|from) (?:(?:my|your|the|this) )?(?:phone )?(?:screen|display)|""" +
+            """(?:this|that|these|those) (?:screen|display|screenshot|photos?|pictures?|images?|icons?|buttons?|menu)|""" +
+            """(?:shown|visible) here|en (?:mi |la |esta )?pantalla|""" +
+            """(?:est[aeo]s?|es[aeo]s?) (?:pantalla|captura|fotos?|imagen|imágenes|iconos?|botón|menú)|""" +
+            """(?:iconos?|imágenes|fotos?) (?:hay |ves )?aqu[ií])$END""",
     )
     private val navigation = Regex(
         """(?:open|show|find|locate|look for|go to|take me to|navigate to|switch to|tap|click|abre|muestra|busca|ve a|toca) """ +
@@ -54,7 +58,7 @@ object ScreenQuestions {
             overview.matches(text) -> Kind.OVERVIEW
             howTo.containsMatchIn(text) -> Kind.OTHER_QUESTION
             !question.containsMatchIn(text) -> Kind.COMMAND
-            visual.containsMatchIn(text) -> Kind.VISUAL
+            visualReference.containsMatchIn(text) -> Kind.VISUAL
             else -> Kind.OTHER_QUESTION
         }
     }

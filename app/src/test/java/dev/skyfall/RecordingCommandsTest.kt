@@ -34,6 +34,21 @@ class RecordingCommandsTest {
         assertEquals(AgentAction.Tap(5), FastPath.match("open Clock", listOf(tab)))
     }
 
+    @Test fun permissionAndInstallPromptsCannotBeDelegated() = runBlocking {
+        for (pkg in listOf("com.android.packageinstaller", "com.google.android.permissioncontroller", "com.android.vending", "dev.skyfall")) {
+            val fixture = Fixture(listOf(control(1, "Allow", pkg)), true, true, manualPackage = pkg)
+            for (request in listOf("tap Allow", "what color is that icon?", "scroll down", "type hello")) {
+                assertFalse(request, fixture.agent.run(request).single().executed)
+            }
+            assertTrue(fixture.dispatched.isEmpty())
+            assertEquals(0, fixture.models)
+            assertEquals(0, fixture.queries)
+        }
+        val settings = Fixture(listOf(control(2, "Allow from this source", "com.android.settings")), true, true)
+        assertFalse(settings.agent.run("tap Allow from this source").single().executed)
+        assertTrue(settings.dispatched.isEmpty())
+    }
+
     @Test fun clockAndCalendarUseDedicatedAndroidScreens() {
         assertEquals(AgentAction.OpenPage(AgentAction.Page.ALARMS), FastPath.match("open the alarm clock", listOf(field)))
         for (words in listOf("create new event", "add new event", "create a new calendar event")) {
@@ -153,6 +168,7 @@ class RecordingCommandsTest {
         override val ready: Boolean,
         hints: Boolean,
         private val changed: Boolean = false,
+        private val manualPackage: String? = null,
     ) : DevicePort, ActionModel, RunSignals, VisionFallback {
         val agent = SkyfallAgent(this, this, this, this, settle = false)
         val dispatched = mutableListOf<AgentAction>()
@@ -160,6 +176,9 @@ class RecordingCommandsTest {
         var models = 0
         override val configured = true
         override val navigationAdvice = hints
+        override fun captureScreen() = manualPackage?.let {
+            ScreenSnap(emptyList(), ScreenHeader(packageName = it, manual = true))
+        } ?: ScreenSnap(captureTree())
         override fun captureTree() = if (changed && models > 0) nodes.map { it.copy(windowId = 66) } else nodes
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult {
             dispatched += action

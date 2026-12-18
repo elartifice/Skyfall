@@ -182,13 +182,10 @@ class ModelDownloader(
 
     private suspend fun apply(result: ModelInstall.Result) {
         when (result) {
-            is ModelInstall.Result.Installed -> {
-                val installed = ModelLocator.external(app)
-                if (!ModelInstall.checksumMatches(installed)) {
-                    installed.delete()
-                    _transfer.value = ModelTransfer(message = "Checksum did not match the published Andy-Select file.")
-                    return
-                }
+            ModelInstall.Result.InvalidChecksum -> {
+                _transfer.value = ModelTransfer(message = "Checksum did not match the published Andy-Select file.")
+            }
+            ModelInstall.Result.Installed -> {
                 _transfer.value = ModelTransfer(running = true, message = "Loading model")
                 onInstalled()
                 _transfer.value = ModelTransfer()

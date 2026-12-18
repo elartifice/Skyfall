@@ -56,6 +56,7 @@ fun SkyfallScreen() {
     }
     var command by rememberSaveable { mutableStateOf("") }
     var dictateAfterGrant by remember { mutableStateOf(false) }
+    var allowSystemSpeech by remember { mutableStateOf(runtime.prefs.allowSystemSpeech) }
     var seenMicPrompt by remember { mutableIntStateOf(0) }
     val status by runtime.modelStatus.collectAsState()
     val transfer by runtime.modelTransfer.collectAsState()
@@ -92,8 +93,9 @@ fun SkyfallScreen() {
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micOn = granted
         val activity = context as? Activity
-        if (granted && dictateAfterGrant) {
-            dictateAfterGrant = false
+        val dictate = dictateAfterGrant
+        dictateAfterGrant = false
+        if (granted && dictate) {
             runtime.startDictation()
         } else {
             runtime.onMicResult(granted, activity)
@@ -141,6 +143,11 @@ fun SkyfallScreen() {
             )
             PLACE_SETTINGS -> SettingsScreen(
                 accessOn = accessOn,
+                allowSystemSpeech = allowSystemSpeech,
+                onSystemSpeech = {
+                    runtime.setSystemSpeechAllowed(it)
+                    allowSystemSpeech = it
+                },
                 status = status,
                 transfer = transfer,
                 vision = VisionDraft(

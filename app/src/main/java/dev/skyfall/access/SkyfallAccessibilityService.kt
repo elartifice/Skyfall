@@ -22,6 +22,7 @@ import dev.skyfall.core.AppHints
 import dev.skyfall.core.Bounds
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.NodeLabels
+import dev.skyfall.core.ManualScreens
 import dev.skyfall.core.NodeRebind
 import dev.skyfall.core.RawNode
 import dev.skyfall.core.ScreenHeader
@@ -37,6 +38,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 class SkyfallAccessibilityService : AccessibilityService() {
     private var liveKeys = mapOf<Int, AccessibilityNodeInfo>()
     private var connected = false
+    private var manualPackage: String? = null
     private var observedWindow: Int? = null
     private var protectedWindow = false
     private val main = Handler(Looper.getMainLooper())
@@ -91,16 +93,28 @@ class SkyfallAccessibilityService : AccessibilityService() {
 
     fun captureScreen(): ScreenSnap {
         val nodes = captureTree()
+        manualPackage?.let { return ScreenSnap(emptyList(), ScreenHeader(packageName = it, manual = true)) }
         return ScreenSnap(nodes, headerFor(nodes))
     }
 
     fun captureTree(): List<UiNode> {
         releaseLive()
         observedWindow = null
+        manualPackage = null
         protectedWindow = false
         // Discard cached descendants from before the app transition or cancel window.
         if (Build.VERSION.SDK_INT >= 33) clearCache()
         val root = pickRoot() ?: return emptyList()
+        val pkg = root.packageName.toString()
+        val own = pkg == packageName
+        // Only the debug-only test scenario exposes this native EditText.
+        val testForm = own && (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+            root.findAccessibilityNodeInfosByViewId("$packageName:id/type_target").isNotEmpty()
+        if (ManualScreens.isSystemPrompt(pkg) || own && !testForm) {
+            manualPackage = pkg
+            protectedWindow = true
+            return emptyList()
+        }
         val bag = HashMap<Int, AccessibilityNodeInfo>()
         val raw = try {
             walk(root, bag, depth = 0)
@@ -120,6 +134,10 @@ class SkyfallAccessibilityService : AccessibilityService() {
     }
 
     fun perform(action: AgentAction, nodes: List<UiNode>): ExecResult {
+        if (action is AgentAction.Scroll || action is AgentAction.Back || action is AgentAction.Home) {
+            captureTree()
+            if (manualPackage != null || observedWindow == null) return ExecResult(false, ManualScreens.MESSAGE)
+        }
         val (ready, tree) = if (action is AgentAction.Tap || action is AgentAction.Type) {
             val fresh = captureTree()
             val same = NodeRebind.align(action, nodes, fresh)
@@ -174,6 +192,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
     private fun tap(action: AgentAction.Tap, nodes: List<UiNode>): ExecResult {
         val node = nodes.firstOrNull { it.id == action.nodeId }
             ?: return ExecResult(false, "node ${action.nodeId} is not in the tree")
+        if (ManualScreens.manualControl(node)) return ExecResult(false, ManualScreens.MESSAGE)
         val handle = liveKeys[node.sourceKey]
             ?: return ExecResult(false, "node ${action.nodeId} is gone")
         if (!handle.isEnabled || !handle.isVisibleToUser) return ExecResult(false, "That control isn't available.")
@@ -189,7 +208,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
             val ancestor = parent
             if (ancestor.isClickable) {
                 val control = nodes.singleOrNull { liveKeys[it.sourceKey] == ancestor }
-                val allowed = control != null && control.enabled && control.clickable &&
+                val allowed = control != null && control.enabled && control.clickable && !ManualScreens.manualControl(control) &&
                     !WriteActionSafeguard.requiresConfirm(AgentAction.Tap(control.id), nodes) &&
                     !WriteActionSafeguard.isPayment(control)
                 val clicked = allowed && ancestor.isVisibleToUser && clickNode(ancestor)

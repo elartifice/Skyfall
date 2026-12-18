@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Skyfall</string>
-    <string name="accessibility_description">Skyfall lee la pantalla que estás viendo y hace los toques, desplazamientos y aperturas de apps que pides por voz. Toca el botón de accesibilidad o la pastilla de estado para empezar a escuchar, y tócalo otra vez para parar. Sigue escuchando hasta que digas stop o para, toques Detener, o te quedes en silencio 30 segundos. Espera cinco segundos antes de escribir o tocar Enviar, Eliminar, Pagar, Confirmar o Enviar formulario, y Cancelar en la pastilla detiene esa acción.</string>
+    <string name="accessibility_description">Skyfall usa el texto y los controles en pantalla para ejecutar comandos de voz o escritos. Toca el acceso directo o el indicador de estado para escuchar. Toca de nuevo o di «para» para terminar. Tienes cinco segundos para cancelar la escritura y los envíos reconocidos. Revisa el contenido privado antes de activar el envío opcional de capturas en Ajustes.</string>
     <string name="listening_notification">El micrófono está activo para órdenes de voz.</string>
     <string name="listen_hint">Di una orden. Di stop o para cuando termines.</string>
     <string name="mic_then_pill">Permite el micrófono y vuelve a tocar la pastilla.</string>
@@ -56,11 +56,16 @@
 
     <string name="onboard_kicker">Paso %1$d de 3</string>
     <string name="onboard_title_access">Deja que Skyfall vea la pantalla</string>
-    <string name="onboard_body_access">Activa el servicio de accesibilidad para que Skyfall pueda tocar, desplazarse y abrir aplicaciones.</string>
+    <string name="onboard_body_access">Skyfall usa Accesibilidad para leer texto y controles visibles, incluidos mensajes privados. Toca, desplaza y escribe cuando se lo pides. Los datos de pantalla se quedan en el dispositivo salvo que configures la visión opcional en Ajustes.</string>
     <string name="onboard_enable">Activar accesibilidad</string>
     <string name="onboard_access_on">La accesibilidad está activada.</string>
     <string name="onboard_title_mic">Permite el micrófono</string>
-    <string name="onboard_body_mic">Skyfall te escucha en este teléfono. Puedes hablar desde el chat o desde la pastilla sobre otras apps.</string>
+    <string name="onboard_body_mic">Activa la escucha desde el chat o la pastilla. La voz se reconoce en este teléfono salvo que actives el reconocimiento del sistema en Ajustes.</string>
+    <string name="system_speech">Permitir reconocimiento de voz del sistema</string>
+    <string name="system_speech_body">Si el reconocimiento local no está disponible, el servicio de voz de Android puede enviar tu audio a su proveedor para transcribirlo. Cambiar este ajuste detiene la sesión de voz actual.</string>
+    <string name="speech_local_unavailable">Instala un paquete de voz o permite el reconocimiento del sistema en los ajustes de Skyfall.</string>
+    <string name="speech_unavailable">El reconocimiento de voz no está disponible en este dispositivo.</string>
+    <string name="speech_network_notice">El servicio de voz del sistema puede enviar audio a su proveedor.</string>
     <string name="onboard_allow_mic">Permitir micrófono</string>
     <string name="onboard_mic_on">El micrófono está permitido.</string>
     <string name="onboard_title_model">Descarga el modelo del teléfono</string>
@@ -74,7 +79,7 @@
     <string name="section_vision">Visión</string>
     <string name="section_updates">Actualizaciones</string>
     <string name="section_developer">Desarrollo</string>
-    <string name="developer_body">Cada orden guarda la ruta, el prompt enviado a Andy, la puntuación, la acción interpretada y el resultado.</string>
+    <string name="developer_body">Estos detalles pueden incluir texto privado de la pantalla. Al copiar el diagnóstico, solo se guardan en el portapapeles los tipos de paso, las rutas, los tiempos y los resultados.</string>
     <string name="developer_prompt">Prompt</string>
     <string name="developer_raw">Salida en bruto</string>
     <string name="developer_parsed">Interpretado</string>
@@ -83,7 +88,7 @@
     <string name="section_advanced">Avanzado</string>
     <string name="advanced_note">Herramientas de desarrollo para la prueba de cinco órdenes.</string>
     <string name="accessibility_title">Accesibilidad</string>
-    <string name="accessibility_body">Skyfall lee la pantalla y hace lo que pides.</string>
+    <string name="accessibility_body">Skyfall usa Accesibilidad para leer texto y controles visibles, incluidos mensajes privados. Toca, desplaza y escribe cuando se lo pides. Los datos de pantalla se quedan en el dispositivo salvo que configures la visión opcional en Ajustes.</string>
     <string name="accessibility_settings">Ajustes de accesibilidad</string>
     <string name="turn_on_skyfall">Activar Skyfall</string>
     <string name="model_cpu">CPU</string>
@@ -115,7 +120,8 @@
     <string name="self_test_note">Cinco peticiones de herramientas con la CPU o la GPU actual.</string>
     <string name="run_self_test">Ejecutar autotest JSON</string>
     <string name="log">Registro</string>
-    <string name="copy_json">Copiar JSON</string>
+    <string name="copy_json">Copiar diagnóstico</string>
+    <string name="diagnostics_copied">Se ha copiado el diagnóstico sin texto de pantalla ni órdenes.</string>
     <string name="no_commands">Aún no hay órdenes.</string>
     <string name="pass_label">bien</string>
     <string name="fail_label">mal</string>

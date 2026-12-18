@@ -5,6 +5,10 @@ import android.content.Context
 class SkyfallPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("skyfall", Context.MODE_PRIVATE)
 
+    var allowSystemSpeech: Boolean
+        get() = prefs.getBoolean("allow_system_speech", false)
+        set(value) { prefs.edit().putBoolean("allow_system_speech", value).apply() }
+
     val vlmApiKey: String
         get() = prefs.getString(KEY_VLM, "").orEmpty()
 

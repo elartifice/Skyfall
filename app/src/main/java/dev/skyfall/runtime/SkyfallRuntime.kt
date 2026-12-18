@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -12,6 +13,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -46,7 +48,6 @@ import dev.skyfall.ui.MainActivity
 import dev.skyfall.ui.MicTrampolineActivity
 import dev.skyfall.voice.ListeningService
 import dev.skyfall.voice.SkyfallVoice
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
@@ -121,6 +122,7 @@ class SkyfallRuntime(context: Context) {
     private var micHeld = false
     private var micRequested = false
     private var pendingCommand = false
+    private var pendingDictation = false
     private var pendingReturn = false
     private var voiceCommand = false
     private var armActivity: Activity? = null
@@ -130,6 +132,7 @@ class SkyfallRuntime(context: Context) {
     private val voice = SkyfallVoice(
         context = app,
         main = main,
+        allowSystemSpeech = { prefs.allowSystemSpeech },
         onListening = { active, text -> onRecognizer(active, text) },
         onNotice = { text ->
             _note.value = text
@@ -145,8 +148,7 @@ class SkyfallRuntime(context: Context) {
         },
         onStop = { requestStop() },
         onIdle = {
-            // Keep the microphone service. Stopping it makes the next accessibility
-            // button tap bring an activity forward, which flashes the whole screen.
+            forceReleaseMic()
             showIdle()
         },
         onMicDenied = { noteMic() },
@@ -186,7 +188,6 @@ class SkyfallRuntime(context: Context) {
         requestStop()
         pillDismissed = false
         _overlay.value = OverlayUi(visible = false)
-        forceReleaseMic()
     }
 
     fun accessibilityEnabled(): Boolean {
@@ -213,9 +214,12 @@ class SkyfallRuntime(context: Context) {
         clearFeedback()
         cancelTick.incrementAndGet()
         pendingCommand = false
+        pendingDictation = false
         pendingReturn = false
         armActivity = null
         voice.stop()
+        finishTrampoline()
+        forceReleaseMic()
         if (_busy.value) {
             showOverlay("Stopping", "Cancelled")
         } else {
@@ -228,7 +232,7 @@ class SkyfallRuntime(context: Context) {
     fun onAccessibilityButton() {
         val wasHidden = pillDismissed
         if (pillDismissed) pillDismissed = false
-        if (_busy.value || voice.active || pendingCommand) {
+        if (_busy.value || voice.active || pendingCommand || pendingDictation) {
             requestStop()
             return
         }
@@ -245,24 +249,29 @@ class SkyfallRuntime(context: Context) {
 
     fun stopVoice() = requestStop()
 
+    fun setSystemSpeechAllowed(allowed: Boolean) {
+        if (voice.active || pendingCommand || pendingDictation) requestStop()
+        prefs.allowSystemSpeech = allowed
+    }
+
     fun startDictation() {
         if (_busy.value) return
         clearFeedback()
-        if (voice.active) {
-            voice.stop()
+        if (voice.active || pendingCommand || pendingDictation) {
+            requestStop()
             return
         }
         if (!micGranted()) {
             requestMicPrompt()
             return
         }
-        if (!holdMic()) return
-        voice.startDictation()
+        pendingDictation = true
+        holdMic()
     }
 
     /** Accessibility button, shortcut, or a tap on the status pill. */
     fun startCommandVoice() {
-        if (_busy.value || voice.active || pendingCommand) return
+        if (_busy.value || voice.active || pendingCommand || pendingDictation) return
         clearFeedback()
         if (!micGranted()) {
             pendingCommand = true
@@ -271,17 +280,12 @@ class SkyfallRuntime(context: Context) {
             if (!resumed) launchSelf()
             return
         }
-        if (!micHeld) {
-            pendingCommand = true
-            launchTrampoline()
-            return
-        }
-        voice.startCommand()
+        pendingCommand = true
+        if (resumed) holdMic() else launchTrampoline()
     }
 
     fun onActivityResume(activity: Activity) {
         resumed = true
-        if (micGranted()) holdMic()
         if (!pendingCommand || !micGranted()) return
         armActivity = activity
         if (micHeld) {
@@ -294,6 +298,10 @@ class SkyfallRuntime(context: Context) {
     fun onTrampolineResume(activity: Activity) {
         trampoline = activity
         resumed = true
+        if (!pendingCommand) {
+            finishTrampoline()
+            return
+        }
         if (!micGranted()) {
             finishTrampoline()
             launchSelf()
@@ -310,16 +318,23 @@ class SkyfallRuntime(context: Context) {
     /** ListeningService calls this after startForeground, while the activity is still visible. */
     fun onMicServiceReady() {
         micHeld = true
-        micRequested = true
+        micRequested = false
         finishTrampoline()
-        if (pendingCommand) finishArm()
+        when {
+            pendingCommand -> finishArm()
+            pendingDictation -> {
+                pendingDictation = false
+                voice.startDictation()
+            }
+            !voice.active -> forceReleaseMic() // Stop raced foreground-service startup.
+        }
     }
 
     fun onMicServiceFailed() {
         micHeld = false
         micRequested = false
         finishTrampoline()
-        if (pendingCommand || voice.active) {
+        if (pendingCommand || pendingDictation || voice.active) {
             requestStop()
             _note.value = app.getString(R.string.mic_start_failed)
             if (!_busy.value) showOverlay("Speech", _note.value)
@@ -348,7 +363,7 @@ class SkyfallRuntime(context: Context) {
         }
         scope.launch {
             clearFeedback()
-            if (!fromVoice && voice.active) voice.stop()
+            if (!fromVoice && (voice.active || pendingCommand || pendingDictation)) requestStop()
             _busy.value = true
             stop.set(false)
             val started = SystemClock.elapsedRealtime()
@@ -389,12 +404,13 @@ class SkyfallRuntime(context: Context) {
 
     fun exportLog(): String {
         val json = LogExport.toJson(_runs.value.asReversed(), emptyList(), "CPU")
-        val file = File(app.getExternalFilesDir(null) ?: app.filesDir, "benchmark/last-run.json")
-        file.parentFile?.mkdirs()
-        file.writeText(json)
+        val clip = ClipData.newPlainText("Skyfall diagnostics", json)
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
         val clipboard = app.getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(ClipData.newPlainText("skyfall-benchmark", json))
-        _note.value = "Copied. Wrote ${file.absolutePath}"
+        clipboard.setPrimaryClip(clip)
+        _note.value = app.getString(R.string.diagnostics_copied)
         return json
     }
 
@@ -576,6 +592,7 @@ class SkyfallRuntime(context: Context) {
     }
 
     private fun forceReleaseMic() {
+        if (!micHeld && !micRequested) return
         micHeld = false
         micRequested = false
         runCatching { ListeningService.stop(app) }

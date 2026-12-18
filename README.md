@@ -6,7 +6,7 @@ The pass/kill bar is in [SPEC.md](SPEC.md).
 
 ## Try it on your phone
 
-If you already have the GitHub release, open **Skyfall → Settings → Check for updates**. Tap **Update** and confirm the Android installer. If Android asks for permission, allow **Install unknown apps** for Skyfall, return to Skyfall and tap **Update** again. Keep the existing app installed to preserve your model and settings.
+For a GitHub installation, **Skyfall → Settings → Check for updates** shows the latest release. Android reviews the APK and asks you to confirm the update. If Android or Play Protect blocks it, keep your current installation and report the warning to the developer. Keep Play Protect enabled.
 
 | Say this | Expected behavior |
 | --- | --- |
@@ -60,7 +60,7 @@ The first launch is a short setup: turn on accessibility, allow the microphone, 
 
 ### Download Andy-Select v2 2B
 
-On the phone, open **Settings**. While the model is missing, tap **Download model** (about 1.3 GB; the screen says to use Wi-Fi) or **Import from file** for the `.gguf` already on the device. Skyfall checks the size and the published sha256 before it loads the file. A mismatch is deleted. The commands here are the computer-side alternative.
+On the phone, open **Settings**. While the model is missing, tap **Download model** (about 1.3 GB; the screen says to use Wi-Fi) or **Import from file** for the `.gguf` already on the device. Skyfall checks the size and the published sha256 before it loads the file. An invalid import is rejected before it can replace an installed model. The app verifies the model again before loading it on a cold start. The commands here are the computer-side alternative.
 
 Download `andy-select-v2-2b-Q4_K_M.gguf` from [`corbanyax/andy-select-v2-2b-GGUF`](https://huggingface.co/corbanyax/andy-select-v2-2b-GGUF):
 
@@ -107,13 +107,13 @@ Say them, or type them in the chat, with the phone unlocked:
 | 4 | Go back | fast path, under 2s |
 | 5 | What is on this screen? | visible labels locally, or a vision answer when a key is set and labels are sparse |
 
-Paths are `fast-path`, `andy-select`, and `vlm-fallback`. **Copy JSON** in Settings → Developer writes `benchmark/last-run.json` under the app's external files dir and copies the same text.
+Paths are `fast-path`, `andy-select`, and `vlm-fallback`. **Copy JSON** in Settings → Developer copies routes, action categories, timings and outcomes. It excludes commands, prompts, draft text, visible labels and replies.
 
-Voice tries Android’s on-device recognizer first. If the language pack is unavailable, the pill indicates a switch to system speech, which may use the network. The text field works without the microphone.
+Voice tries Android’s on-device recognizer first. If the local language pack is missing, install it or turn on **Settings → Phone → Allow system speech**. This optional fallback may send audio to the Android speech provider. It is off by default, including on upgrade. The text field works without the microphone.
 
 ## Vision fallback
 
-In **Settings → Vision**, choose Gemini or an OpenAI-compatible HTTPS endpoint. A saved key enables requests for visual questions and screen descriptions with too few labels. A request sends the question and a screenshot to your chosen provider. Screenshots may contain private content and provider charges may apply. Changing provider or base URL clears the key and disables hints.
+In **Settings → Vision**, choose Gemini or an OpenAI-compatible HTTPS endpoint. A saved key enables requests about the current screen or a referenced visual object, and screen descriptions with too few labels. A request sends the question and a screenshot to your chosen provider. Screenshots may contain private content and provider charges may apply. Changing provider or base URL clears the key and disables hints.
 
 **Cloud navigation hints** is off by default, including after an upgrade. If you enable it and local navigation fails, Skyfall can send the navigation instruction and screenshot for help. Only a suggestion matching a unique eligible visible control can appear. You decide whether to tap it. Leave the key blank for local screen processing.
 
@@ -138,7 +138,7 @@ adb shell am instrument -w -r dev.skyfall.test/androidx.test.runner.AndroidJUnit
 
 Tap the status pill, or the system accessibility button, to start listening from any app. Tap either one again to stop. The button keeps listening after each command until you say stop or para, tap Stop, or stay quiet for about 30 seconds. Temporary speech errors retry with a delay. Repeated failures or a missing permission end listening with a message. While a command runs, voice accepts only cancellation. While you speak, the pill shows the recognizer's partial text under the state chip and grows with it, up to three lines and about 80% of the screen, still clear of the side edges. The final text stays for about two seconds while the command runs, then the pill shrinks back to the chip. The same text appears in the chat composer. Drag the pill to move it. × hides it until the accessibility button is pressed again. The service label is Skyfall. The pill stays off the top of the foreground app and clear of the left and right screen edges, and it does not take key focus, so the back gesture still goes to the app behind it.
 
-On a Pixel: Settings → Accessibility → Skyfall, and turn the shortcut on as **Accessibility button**. The button is the person-shaped icon at the bottom of the screen. The same shortcut screen can use **Hold volume keys** or the accessibility gesture instead. Allow the microphone when Skyfall asks. Android 14 and 15 only let a background app open the mic after a microphone foreground service is started while an activity of ours is visible. Skyfall starts that service from the chat screen, and keeps it running, so later taps on the accessibility button do not bring the chat forward. The service does not record audio itself.
+On a Pixel, use **Settings → Accessibility → Skyfall** to enable the shortcut. Allow the microphone when you start a voice session. Skyfall starts a foreground service for that session and releases it on stop or timeout. Setup, system permissions and update approval require manual interaction. Skyfall cannot approve these steps through voice commands.
 
 "Open Bluetooth settings" (and the same shape for Wi-Fi, network, display, sound, battery, and location) opens that Settings screen directly. A failed write or ambiguous chat or alarm selection stops the command.
 
@@ -148,23 +148,17 @@ GitHub Actions (push to `main`, or **Run workflow**) runs the unit tests, signs 
 
 Signing uses three repository secrets. The alias inside the keystore is `skyfall`, and the certificate is `CN=Skyfall Release`. A release build without those secrets fails. Debug keys are not used. Do not commit the keystore or the passwords.
 
-Settings → Developer records, for each command, the route, the exact prompt sent to Andy (including the screen list), the confidence and chosen action, and the result. Traces can contain command text, drafts and visible labels. Review them before sharing. **Copy JSON** writes that trace to `benchmark/last-run.json` and the clipboard.
+Settings → Developer records, for each command, the route, the exact prompt sent to Andy (including the screen list), the confidence and chosen action, and the result. These on-screen details can contain private text. The clipboard export only includes diagnostic metadata. Older exports already written to `benchmark/last-run.json` are left untouched.
 
 - `SKYFALL_KEYSTORE_BASE64`
 - `SKYFALL_KEYSTORE_PASSWORD`
 - `SKYFALL_KEY_PASSWORD`
 
-On launch, and from **Check for updates** in Settings, the app calls `GET /repos/elartifice/Skyfall/releases/latest` with no token. Offline and rate limits stay quiet on that automatic check. A newer versionCode shows an **Update available** banner and **Update to vX**. The APK is downloaded into the app cache and installed with PackageInstaller. If Skyfall is not allowed to install unknown apps, the button opens that Settings screen first.
+On launch, and from **Check for updates** in Settings, the app calls `GET /repos/elartifice/Skyfall/releases/latest` with no token. Offline and rate limits stay quiet on that automatic check. A newer versionCode shows an **Update available** banner and **Update to vX**. The APK is downloaded into the app cache. Skyfall verifies the GitHub asset URL, size and digest, package name, version and signing certificates before requesting explicit Android installer approval. If Skyfall is not allowed to install unknown apps, the button opens that Settings screen first.
 
 The Andy-Select file at `getExternalFilesDir()/models/andy-select-v2-2b-Q4_K_M.gguf` is not part of the update. The download path is the cache file `skyfall-update.apk`.
 
-The first release-signed install cannot replace a debug-signed one:
-
-1. Uninstall Skyfall. This deletes the downloaded model.
-2. Install the release APK, and allow Skyfall under **Install unknown apps**.
-3. Turn the accessibility service back on, and download the model again.
-
-Later updates install from the button and leave the model in place.
+Android checks the existing installation's signature. A debug build and a release build have different keys. Keep the existing installation if you see a signature mismatch. Uninstalling removes app data and model weights.
 
 ## License
 

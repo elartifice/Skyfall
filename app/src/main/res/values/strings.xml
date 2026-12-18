@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Skyfall</string>
-    <string name="accessibility_description">Skyfall reads the screen you are looking at and performs the taps, scrolls, and app launches you ask for by voice. Tap the accessibility button or the status pill to start listening, and tap again to stop. It keeps listening until you say stop or para, tap Stop, or stay quiet for 30 seconds. It waits five seconds before typing or tapping Send, Delete, Pay, Confirm, or Submit, and Cancel on the status pill stops that action.</string>
+    <string name="accessibility_description">Skyfall uses screen text and controls to carry out voice or typed commands. Tap the shortcut or status pill to listen. Tap again or say stop to finish. Typing and recognized send actions have a five-second cancel window. Review private content before enabling optional screenshot sharing in Settings.</string>
     <string name="listening_notification">Microphone is on for voice commands.</string>
     <string name="listen_hint">Say a command. Say stop or para when you are done.</string>
     <string name="mic_then_pill">Allow the microphone, then tap the pill again.</string>
@@ -56,11 +56,16 @@
 
     <string name="onboard_kicker">Step %1$d of 3</string>
     <string name="onboard_title_access">Let Skyfall see the screen</string>
-    <string name="onboard_body_access">Turn on the accessibility service so Skyfall can tap, scroll, and open apps for you.</string>
+    <string name="onboard_body_access">Skyfall uses Accessibility to read visible text and controls, which can include private messages. It taps, scrolls and types when you ask. Screen data stays on this device unless you configure optional vision in Settings.</string>
     <string name="onboard_enable">Enable accessibility</string>
     <string name="onboard_access_on">Accessibility is on.</string>
     <string name="onboard_title_mic">Allow the microphone</string>
-    <string name="onboard_body_mic">Skyfall hears you on this phone. You can talk from the chat, or from the little pill on top of other apps.</string>
+    <string name="onboard_body_mic">Start listening from chat or the pill. Speech recognition runs on this phone unless you enable system speech in Settings.</string>
+    <string name="system_speech">Allow system speech</string>
+    <string name="system_speech_body">If on-device recognition is unavailable, Android’s speech service may send your audio to its provider for transcription. Changing this setting stops the current voice session.</string>
+    <string name="speech_local_unavailable">Install a speech language pack or allow system speech in Skyfall settings.</string>
+    <string name="speech_unavailable">Speech recognition is unavailable on this device.</string>
+    <string name="speech_network_notice">System speech may send audio to its provider.</string>
     <string name="onboard_allow_mic">Allow microphone</string>
     <string name="onboard_mic_on">Microphone is allowed.</string>
     <string name="onboard_title_model">Download the on-device model</string>
@@ -74,7 +79,7 @@
     <string name="section_vision">Vision</string>
     <string name="section_updates">Updates</string>
     <string name="section_developer">Developer</string>
-    <string name="developer_body">Each command records the route, the prompt sent to Andy, the raw score, the parsed action, and the result.</string>
+    <string name="developer_body">These details can include private screen text. Copying diagnostics puts only step types, routes, timings and outcomes on the clipboard.</string>
     <string name="developer_prompt">Prompt</string>
     <string name="developer_raw">Raw output</string>
     <string name="developer_parsed">Parsed</string>
@@ -83,7 +88,7 @@
     <string name="section_advanced">Advanced</string>
     <string name="advanced_note">Developer tools for the five-command check.</string>
     <string name="accessibility_title">Accessibility</string>
-    <string name="accessibility_body">Skyfall reads the screen and does what you ask.</string>
+    <string name="accessibility_body">Skyfall uses Accessibility to read visible text and controls, which can include private messages. It taps, scrolls and types when you ask. Screen data stays on this device unless you configure optional vision in Settings.</string>
     <string name="accessibility_settings">Accessibility settings</string>
     <string name="turn_on_skyfall">Turn on Skyfall</string>
     <string name="model_cpu">CPU</string>
@@ -115,7 +120,8 @@
     <string name="self_test_note">Five tool-call prompts on the current CPU or GPU choice.</string>
     <string name="run_self_test">Run JSON self-test</string>
     <string name="log">Log</string>
-    <string name="copy_json">Copy JSON</string>
+    <string name="copy_json">Copy diagnostics</string>
+    <string name="diagnostics_copied">Copied diagnostics without screen text or commands.</string>
     <string name="no_commands">No commands yet.</string>
     <string name="pass_label">pass</string>
     <string name="fail_label">fail</string>

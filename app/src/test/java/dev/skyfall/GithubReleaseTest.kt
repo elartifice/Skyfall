@@ -1,6 +1,7 @@
 package dev.skyfall
 
 import android.content.pm.PackageInstaller
+import dev.skyfall.update.ApkIdentity
 import dev.skyfall.update.CheckResult
 import dev.skyfall.update.FetchOutcome
 import dev.skyfall.update.GithubReleaseParser
@@ -9,6 +10,7 @@ import dev.skyfall.update.UpdateCheck
 import dev.skyfall.update.UpdateMessages
 import dev.skyfall.update.UpdatePaths
 import dev.skyfall.update.UpdateVersions
+import dev.skyfall.update.UpdateVerification
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,6 +48,8 @@ class GithubReleaseTest {
                 {
                   "name": "skyfall.apk",
                   "browser_download_url": "https://github.com/elartifice/Skyfall/releases/download/12/skyfall.apk",
+                  "digest": "sha256:d7689d9b3d9dc6694a842087fa842c704c28790d7d3854f1d6eb0ab795d27c12",
+                  "size": 32075624,
                   "content_type": "application/vnd.android.package-archive"
                 }
               ]
@@ -56,6 +60,8 @@ class GithubReleaseTest {
         assertEquals(12, release.versionCode)
         assertEquals("Skyfall 0.1.12", release.versionName)
         assertEquals("skyfall.apk", release.assetName)
+        assertEquals(32075624L, release.size)
+        assertEquals("d7689d9b3d9dc6694a842087fa842c704c28790d7d3854f1d6eb0ab795d27c12", release.sha256)
         assertTrue(release.apkUrl.endsWith("/skyfall.apk"))
         assertEquals("Update to v0.1.12", UpdateMessages.updateButton(release.versionName))
     }
@@ -104,6 +110,58 @@ class GithubReleaseTest {
         assertEquals(UpdateMessages.RATE_LIMIT, UpdateMessages.manualCheckMessage(CheckResult.RateLimited))
         assertEquals(UpdateMessages.NO_RELEASE, UpdateMessages.manualCheckMessage(CheckResult.NoRelease))
         assertEquals(UpdateMessages.UP_TO_DATE, UpdateMessages.manualCheckMessage(CheckResult.Current))
+    }
+
+    @Test
+    fun requiresPublishedDigestSizeAndExactSkyfallAsset() {
+        val body = releaseJson("5", "0.1.5")
+        for (invalid in listOf(
+            body.replace("digest", "missing"),
+            body.replace("sha256:", "sha256:0"),
+            body.replace("sha256:", "other:"),
+            body.replace("size", "unknown"),
+            body.replace("github.com", "example.com"),
+            body.replace("/download/5/", "/download/4/"),
+            body.replace("skyfall.apk", "other.apk"),
+        )) assertNull(GithubReleaseParser.parse(invalid))
+    }
+
+    @Test
+    fun rejectsCorruptOrTruncatedFilesBeforeOpeningAnInstallerSession() {
+        val release = requireNotNull(GithubReleaseParser.parse(releaseJson("5", "0.1.5")))
+        val apk = File.createTempFile("update", ".apk")
+        try {
+            apk.writeText("abc")
+            UpdateVerification.verifyContents(apk, release)
+            for (other in listOf("abd", "ab")) {
+                apk.writeText(other)
+                val error = runCatching { UpdateVerification.verifyContents(apk, release) }.exceptionOrNull()
+                assertEquals(UpdateMessages.DIGEST_MISMATCH, UpdateMessages.failureText(requireNotNull(error)))
+            }
+        } finally {
+            apk.delete()
+        }
+    }
+
+    @Test
+    fun requiresSamePackageExactNewVersionAndMatchingNonemptySigners() {
+        val installed = ApkIdentity("dev.skyfall", 4, setOf("a"))
+        val update = installed.copy(version = 5)
+        UpdateVerification.verifyIdentity(installed, update, 5)
+        fun failure(candidate: ApkIdentity, code: Int = 5): String {
+            val error = runCatching { UpdateVerification.verifyIdentity(installed, candidate, code) }.exceptionOrNull()
+            return UpdateMessages.failureText(requireNotNull(error))
+        }
+        assertEquals(UpdateMessages.IDENTITY_MISMATCH, failure(update.copy(name = "other")))
+        assertEquals(UpdateMessages.IDENTITY_MISMATCH, failure(update.copy(version = 6)))
+        assertEquals(UpdateMessages.IDENTITY_MISMATCH, failure(installed, 4))
+        for (invalid in listOf(emptySet(), setOf("b"), setOf("a", "b"))) {
+            assertEquals(UpdateMessages.SIGNATURE_MISMATCH, failure(update.copy(signers = invalid)))
+        }
+        assertEquals(
+            UpdateMessages.BLOCKED,
+            UpdateMessages.installFailure(PackageInstaller.STATUS_FAILURE_BLOCKED, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"),
+        )
     }
 
     @Test
@@ -165,6 +223,8 @@ class GithubReleaseTest {
           "assets": [
             {
               "name": "skyfall.apk",
+              "digest": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+              "size": 3,
               "browser_download_url": "https://github.com/elartifice/Skyfall/releases/download/$tag/skyfall.apk"
             }
           ]

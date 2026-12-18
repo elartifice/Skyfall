@@ -74,6 +74,10 @@ class AndyBackend(context: Context) : ActionModel {
         }
         _status.value = ModelStatus(ModelStatus.Phase.WARMING, "CPU", "Loading Andy-Select", model.absolutePath)
         val opened = runCatching {
+            // Older versions could be interrupted between the move and the integrity check.
+            check(model.length() == RoutingConfig.MODEL_BYTES && ModelInstall.checksumMatches(model)) {
+                "Andy-Select could not be verified. Import the original model again."
+            }
             session.load(model.absolutePath, RoutingConfig.THREADS, RoutingConfig.CONTEXT_TOKENS)
         }
         _status.value = if (opened.isSuccess) {

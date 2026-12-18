@@ -76,6 +76,8 @@ fun SettingsScreen(
     onStartUpdate: () -> Unit,
     onExport: () -> Unit,
     modifier: Modifier = Modifier,
+    allowSystemSpeech: Boolean = false,
+    onSystemSpeech: (Boolean) -> Unit = {},
 ) {
     val backCd = stringResource(R.string.cd_back)
     Column(
@@ -106,6 +108,22 @@ fun SettingsScreen(
             Button(onClick = onAccess, shape = RoundedCornerShape(14.dp)) {
                 Text(stringResource(if (accessOn) R.string.accessibility_settings else R.string.turn_on_skyfall))
             }
+            Row(
+                modifier = Modifier.fillMaxWidth().toggleable(
+                    value = allowSystemSpeech,
+                    role = Role.Switch,
+                    onValueChange = onSystemSpeech,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.system_speech),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Switch(checked = allowSystemSpeech, onCheckedChange = null)
+            }
+            Text(stringResource(R.string.system_speech_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Group(stringResource(R.string.section_model)) {
             Text(phaseLabel(status.phase), style = MaterialTheme.typography.titleMedium)

@@ -28,15 +28,14 @@ class ListeningService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+        if (intent == null) {
             stopSelf()
             return START_NOT_STICKY
         }
         return try {
             startInForeground()
             SkyfallApp.from(this).runtime.onMicServiceReady()
-            START_STICKY
+            START_NOT_STICKY
         } catch (error: Throwable) {
             Log.e(TAG, "microphone foreground service rejected", error)
             SkyfallApp.from(this).runtime.onMicServiceFailed()
@@ -71,7 +70,6 @@ class ListeningService : Service() {
 
     companion object {
         private const val TAG = "Skyfall"
-        const val ACTION_STOP = "dev.skyfall.STOP_LISTENING"
         private const val CHANNEL = "skyfall-mic"
         private const val NOTIFICATION_ID = 42
 
@@ -81,7 +79,7 @@ class ListeningService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, ListeningService::class.java).setAction(ACTION_STOP))
+            context.stopService(Intent(context, ListeningService::class.java))
         }
     }
 }

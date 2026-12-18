@@ -83,7 +83,7 @@ class ScreenQuestionsTest {
             assertFalse(step.executed)
         }
         assertEquals(0, vision.calls)
-        for (phrase in listOf("How many icons are on the screen?", "How do I look in this photo?", "¿Cómo se ve la imagen?")) {
+        for (phrase in listOf("How many icons are on the screen?", "How do I look in this photo?", "¿Cómo se ve esta imagen?")) {
             assertTrue(phrase, ScreenQuestions.needsPixels(phrase, clock.nodes))
         }
         assertFalse(ScreenQuestions.isQuestion("type how do I send a photo?"))
@@ -92,10 +92,26 @@ class ScreenQuestionsTest {
     @Test
     fun recognizesAccentedWordBoundariesAcrossRuntimes() {
         assertTrue(ScreenQuestions.isQuestion("¿Qué veo?"))
-        assertTrue(ScreenQuestions.needsPixels("¿Qué hay en el menú?", clock.nodes))
+        assertTrue(ScreenQuestions.needsPixels("¿Qué hay en este menú?", clock.nodes))
         assertTrue(ScreenQuestions.needsPixels("¿Qué iconos hay aquí?", clock.nodes))
         assertFalse(ScreenQuestions.isQuestion("quédame"))
         assertFalse(ScreenQuestions.needsPixels("What is on the menúes?", clock.nodes))
+    }
+
+    @Test
+    fun generalVisualVocabularyNeverSharesTheCurrentScreen() = runBlocking {
+        val vision = RecordingVision().apply { navigationAdvice = true }
+        for (phrase in listOf(
+            "What color is the sky?", "What colours go with blue?", "What makes a good photo?",
+            "What is my screen time?", "Where are my screenshots?", "What is a display?",
+            "¿De qué color es el cielo?", "¿Qué color tiene la imagen?", "¿Qué hay en el menú?",
+        )) {
+            assertTrue(phrase, ScreenQuestions.isQuestion(phrase))
+            assertFalse(phrase, ScreenQuestions.needsPixels(phrase, emptyList()))
+            val step = ScreenQuestions.answer(phrase, phrase, ScreenSnap(emptyList()), 1, vision, signals)
+            assertFalse(phrase, step.executed)
+        }
+        assertEquals(0, vision.calls)
     }
 
     @Test
@@ -103,7 +119,7 @@ class ScreenQuestionsTest {
         val vision = RecordingVision()
         for (phrase in listOf(
             "What color is that icon?", "Which dish is cheapest on this menu?",
-            "What does this photo show?", "¿Qué color tiene la imagen?",
+            "What does this photo show?", "¿Qué color tiene esta imagen?",
         )) {
             assertTrue(phrase, ScreenQuestions.needsPixels(phrase, clock.nodes))
             val log = ScreenQuestions.answer(phrase, phrase, clock, 1, vision, signals)

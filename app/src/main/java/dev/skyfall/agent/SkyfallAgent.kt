@@ -10,6 +10,7 @@ import dev.skyfall.core.AndySelect
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.FastPath
+import dev.skyfall.core.ManualScreens
 import dev.skyfall.core.Paths
 import dev.skyfall.core.RoutingConfig
 import dev.skyfall.core.RunSignals
@@ -43,13 +44,13 @@ class SkyfallAgent(
         for ((index, clause) in clauses.withIndex()) {
             if (signals.stopped()) break
             var snap = port.captureScreen()
-            if (settle && snap.nodes.isEmpty()) {
+            if (settle && snap.nodes.isEmpty() && !snap.header.manual) {
                 // App transitions can briefly expose no application window at all.
                 for (attempt in 1..4) {
                     if (signals.stopped()) return steps
                     delay(90)
                     snap = port.captureScreen()
-                    if (snap.nodes.isNotEmpty()) break
+                    if (snap.nodes.isNotEmpty() || snap.header.manual) break
                 }
             }
             val isWrite = DraftCommands.isType(clause) || FastPath.isSend(clause) || FastPath.isPost(clause)
@@ -105,6 +106,15 @@ class SkyfallAgent(
         var note = history
         var modelSteps = 0
         var snap = initial
+        if (snap.header.manual || ManualScreens.isSystemPrompt(snap.header.packageName)) {
+            // Commands entered inside Skyfall may launch an app, but cannot press
+            // Skyfall's own switches, update button or permission prompts.
+            val launch = FastPath.match(clause, emptyList())
+            if (snap.header.packageName != "dev.skyfall" || launch !is AgentAction.OpenApp &&
+                launch !is AgentAction.OpenSettings && launch !is AgentAction.OpenPage) {
+                return listOf(failed(command, index(), Paths.FAST, ManualScreens.MESSAGE))
+            }
+        }
         if (ScreenQuestions.isQuestion(clause)) {
             return listOf(ScreenQuestions.answer(command, clause, snap, index(), vision, signals))
         }
@@ -141,7 +151,13 @@ class SkyfallAgent(
         var first = true
         while (modelSteps < limit) {
             if (signals.stopped()) break
-            if (modelSteps > 0) snap = port.captureScreen()
+            if (modelSteps > 0) {
+                snap = port.captureScreen()
+                if (snap.header.manual || ManualScreens.isSystemPrompt(snap.header.packageName)) {
+                    out += failed(command, index(), Paths.FAST, ManualScreens.MESSAGE)
+                    break
+                }
+            }
             modelSteps++
             val step = routeWithAndy(command, clause, snap, index(), note, previous, first)
             first = false
@@ -286,6 +302,9 @@ class SkyfallAgent(
         val nodes = snap.nodes
         val started = System.nanoTime()
         val target = (action as? AgentAction.Tap)?.let { tap -> nodes.singleOrNull { it.id == tap.nodeId } }
+        if (target != null && ManualScreens.manualControl(target)) {
+            return failed(command, stepIndex, path, ManualScreens.MESSAGE)
+        }
         if (target != null && WriteActionSafeguard.isPayment(target)) {
             return failed(command, stepIndex, path, "I can't make payments.")
         }

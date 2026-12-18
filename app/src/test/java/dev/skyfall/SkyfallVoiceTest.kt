@@ -11,6 +11,7 @@ import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import dev.skyfall.core.VoiceLoop
+import dev.skyfall.prefs.SkyfallPrefs
 import dev.skyfall.voice.SkyfallVoice
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -31,12 +32,14 @@ import org.robolectric.shadows.ShadowSpeechRecognizer
 @Config(sdk = [33], application = Application::class)
 class SkyfallVoiceTest {
     private lateinit var voice: SkyfallVoice
+    private lateinit var prefs: SkyfallPrefs
     private val commands = mutableListOf<String>()
     private var stopped = 0
 
     @Before
     fun setup() {
         val app = RuntimeEnvironment.getApplication()
+        prefs = SkyfallPrefs(app)
         ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
         shadowOf(app.packageManager).addResolveInfoForIntent(
             Intent(RecognitionService.SERVICE_INTERFACE),
@@ -58,6 +61,7 @@ class SkyfallVoiceTest {
             onStop = { stopped++; voice.stop() },
             onIdle = {},
             onMicDenied = {},
+            allowSystemSpeech = { prefs.allowSystemSpeech },
         )
         voice.startCommand()
         advance(1)
@@ -99,7 +103,43 @@ class SkyfallVoiceTest {
     }
 
     @Test
-    fun localSilenceDoesNotSwitchRecognizersButMissingPackDoes() {
+    fun missingPackStopsWithoutNetworkPermissionFromTheUser() {
+        assertFalse(prefs.allowSystemSpeech)
+        val local = current()
+        local.triggerOnError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+        advance(600)
+        assertFalse(voice.active)
+        assertTrue(local.isDestroyed)
+        assertEquals(local, current())
+    }
+
+    @Test
+    fun noLocalRecognizerCannotStartSystemDictationByDefault() {
+        voice.stop()
+        advance(1)
+        val local = current()
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(false)
+        voice.startDictation()
+        advance(400)
+        assertFalse(voice.active)
+        assertEquals(local, current())
+    }
+
+    @Test
+    fun withdrawingPermissionBeforeRetryPreventsSystemSpeech() {
+        prefs.allowSystemSpeech = true
+        val local = current()
+        local.triggerOnError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+        prefs.allowSystemSpeech = false
+        advance(600)
+        assertFalse(voice.active)
+        assertEquals(local, current())
+    }
+
+    @Test
+    fun withOptInLocalSilenceDoesNotSwitchRecognizersButMissingPackDoes() {
+        prefs.allowSystemSpeech = true
+        assertTrue(SkyfallPrefs(RuntimeEnvironment.getApplication()).allowSystemSpeech)
         assertTrue(current().lastRecognizerIntent.getBooleanExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false))
         current().triggerOnError(SpeechRecognizer.ERROR_NO_MATCH)
         advance(400)

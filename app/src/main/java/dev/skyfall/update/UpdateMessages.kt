@@ -32,14 +32,17 @@ object UpdatePaths {
 object UpdateMessages {
     const val EMPTY_DOWNLOAD = "The download was empty."
     const val NOT_AN_APK = "The downloaded file is not an APK."
-    const val UNKNOWN_APPS = "Allow Skyfall to install unknown apps, then tap Update again."
-    const val INSTALLING = "Installing the update. Confirm the prompt if Android shows one."
-    const val CONFIRM_INSTALL = "Confirm the install prompt to finish the update."
+    const val UNKNOWN_APPS = "Android requires permission for in-app updates."
+    const val VERIFYING = "Verifying the Skyfall update."
+    const val INSTALLING = "Waiting for Android to review the update."
+    const val CONFIRM_INSTALL = "Review the update in Android’s install prompt."
     const val INSTALLED = "Update installed."
     const val DOWNLOAD_FAILED = "The download failed. Check the connection and try again."
     const val UPDATE_FAILED = "The update failed."
-    const val SIGNATURE_MISMATCH =
-        "This build is signed with a different key. Uninstall Skyfall, install the new APK once by hand, then updates can install from the app."
+    const val DIGEST_MISMATCH = "The download doesn't match the published file. The update was stopped."
+    const val IDENTITY_MISMATCH = "The app or version doesn't match this update. Keep your current installation."
+    const val SIGNATURE_MISMATCH = "The signing certificate doesn't match Skyfall. Keep your current installation."
+    const val BLOCKED = "Android blocked this update. Keep your current installation."
     const val UP_TO_DATE = "This is the latest version."
     const val NO_RELEASE = "No release has been published yet."
     const val RATE_LIMIT = "GitHub is limiting update checks. Try again later."
@@ -73,12 +76,13 @@ object UpdateMessages {
 
     fun failureText(error: Throwable): String {
         val message = error.message.orEmpty()
-        if (message == EMPTY_DOWNLOAD || message == NOT_AN_APK) return message
+        if (message in setOf(EMPTY_DOWNLOAD, NOT_AN_APK, DIGEST_MISMATCH, IDENTITY_MISMATCH, SIGNATURE_MISMATCH)) return message
         if (message.startsWith("http ")) return DOWNLOAD_FAILED
         return UPDATE_FAILED
     }
 
     fun installFailure(status: Int, raw: String?): String {
+        if (status == PackageInstaller.STATUS_FAILURE_BLOCKED) return BLOCKED
         val detail = raw.orEmpty().trim()
         if (
             detail.contains("UPDATE_INCOMPATIBLE", ignoreCase = true) ||
@@ -88,14 +92,12 @@ object UpdateMessages {
         }
         return when (status) {
             PackageInstaller.STATUS_FAILURE_ABORTED -> "Install cancelled."
-            PackageInstaller.STATUS_FAILURE_BLOCKED ->
-                "Install blocked. Allow Skyfall to install unknown apps, then try again."
             PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough free space to install the update."
             PackageInstaller.STATUS_FAILURE_INVALID -> NOT_AN_APK
             PackageInstaller.STATUS_FAILURE_CONFLICT,
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE,
-            -> "This update does not match the installed Skyfall. Uninstall it and install the new APK once by hand."
-            else -> if (detail.isEmpty()) "Install failed." else "Install failed. ${detail.take(180)}"
+            -> IDENTITY_MISMATCH
+            else -> UPDATE_FAILED
         }
     }
 }

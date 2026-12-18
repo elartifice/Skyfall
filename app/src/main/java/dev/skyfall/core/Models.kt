@@ -207,6 +207,7 @@ data class ScreenHeader(
     val keyboard: Boolean = false,
     val packageName: String = "",
     val hint: String = "",
+    val manual: Boolean = false,
 )
 
 data class ScreenSnap(

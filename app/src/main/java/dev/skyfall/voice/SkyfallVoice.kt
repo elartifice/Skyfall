@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import dev.skyfall.R
 import dev.skyfall.core.ListenNext
 import dev.skyfall.core.SpeechErrors
 import dev.skyfall.core.VoiceLoop
@@ -30,6 +31,7 @@ class SkyfallVoice(
     private val onIdle: () -> Unit,
     private val onMicDenied: () -> Unit,
     private val onLevel: (Float) -> Unit = {},
+    private val allowSystemSpeech: () -> Boolean = { false },
 ) {
     private val app = context.applicationContext
     private var recognizer: SpeechRecognizer? = null
@@ -101,7 +103,8 @@ class SkyfallVoice(
         if (!active) return
         val session = createRecognizer()
         if (session == null) {
-            goIdle("Speech recognition is unavailable on this device.")
+            goIdle(if (!allowSystemSpeech()) app.getString(R.string.speech_local_unavailable)
+                else app.getString(R.string.speech_unavailable))
             return
         }
         recognizer = session
@@ -239,8 +242,12 @@ class SkyfallVoice(
     }
 
     private fun fallBack() {
+        if (!allowSystemSpeech()) {
+            goIdle(app.getString(R.string.speech_local_unavailable))
+            return
+        }
         fellBack = true
-        onNotice("Trying the system speech service. It may use the network.")
+        onNotice(app.getString(R.string.speech_network_notice))
         restartAfter(VoiceLoop.retryDelayMs(1))
     }
 
@@ -255,11 +262,11 @@ class SkyfallVoice(
                 return created
             }
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(app)) return null
+        if (!allowSystemSpeech() || !SpeechRecognizer.isRecognitionAvailable(app)) return null
         if (!fellBack) {
             if (mode == Mode.INTERRUPT) return null
             fellBack = true
-            onNotice("Using the system speech service. It may use the network.")
+            onNotice(app.getString(R.string.speech_network_notice))
         }
         return runCatching { SpeechRecognizer.createSpeechRecognizer(app) }.getOrNull()
     }

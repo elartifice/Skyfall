@@ -18,7 +18,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             if (confirm != null) {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { context.startActivity(confirm) }
-                updater.onWaitingForUser()
+                    .onSuccess { updater.onWaitingForUser() }
+                    .onFailure { updater.onFailure(status, null) }
             } else {
                 updater.onFailure(status, message)
             }
