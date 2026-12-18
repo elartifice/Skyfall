@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Switch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,7 +32,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -50,6 +48,8 @@ import dev.skyfall.model.ModelInstall
 import dev.skyfall.model.ModelStatus
 import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
+import dev.skyfall.update.UpdateMessages
+import dev.skyfall.update.UpdateState
 
 @Composable
 fun SkyfallScreen() {
@@ -163,6 +163,50 @@ fun SkyfallScreen() {
 private enum class Page { Control, Benchmark }
 
 @Composable
+private fun UpdateSection() {
+    val updater = SkyfallApp.from(LocalContext.current).updater
+    val state by updater.state.collectAsState()
+    val working = state is UpdateState.Checking ||
+        state is UpdateState.Downloading ||
+        state is UpdateState.Installing
+    Section(title = "Updates") {
+        Text(
+            updater.installedLabel(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        when (val current = state) {
+            is UpdateState.Available -> {
+                if (current.note.isNotBlank()) {
+                    Text(current.note, color = MaterialTheme.colorScheme.error)
+                }
+                Button(
+                    onClick = { updater.startUpdate() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(UpdateMessages.updateButton(current.release.versionName)) }
+            }
+            UpdateState.Checking -> Text("Checking for updates.")
+            is UpdateState.Downloading -> Text(current.message)
+            is UpdateState.Installing -> Text(current.message)
+            is UpdateState.Notice -> Text(
+                current.message,
+                color = if (current.error) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            UpdateState.Idle -> Unit
+        }
+        OutlinedButton(
+            onClick = { updater.checkFromButton() },
+            enabled = !working,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Check for updates") }
+    }
+}
+
+@Composable
 private fun PageButton(label: String, selected: Boolean, onClick: () -> Unit) {
     if (selected) Button(onClick = onClick) { Text(label) } else OutlinedButton(onClick = onClick) { Text(label) }
 }
@@ -188,6 +232,7 @@ private fun ControlPage(
         if (uri != null) onImport(uri)
     }
     val runtime = SkyfallApp.from(LocalContext.current).runtime
+    UpdateSection()
     Section(title = "Accessibility") {
         Text(if (accessOn) "On" else "Off", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
@@ -250,23 +295,8 @@ private fun ControlPage(
             keyboardActions = KeyboardActions(onGo = { if (!busy) onRun() }),
             minLines = 2,
         )
-        var continuous by remember { mutableStateOf(runtime.prefs.continuousVoice) }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Continuous voice")
-            Switch(
-                checked = continuous,
-                onCheckedChange = {
-                    continuous = it
-                    runtime.prefs.continuousVoice = it
-                },
-            )
-        }
         Text(
-            "After a command, listen again until you say stop or para, tap Stop, or stay quiet for 30 seconds.",
+            "The accessibility button keeps listening after each command until you say stop or para, tap Stop, or stay quiet for 30 seconds. Voice here fills the field once.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

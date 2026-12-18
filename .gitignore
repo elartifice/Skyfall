@@ -8,6 +8,9 @@ local.properties
 captures/
 *.apk
 *.aab
+*.jks
+*.keystore
+skyfall-release-signing.txt
 *.litertlm
 .externalNativeBuild/
 .DS_Store

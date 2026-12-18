@@ -36,10 +36,17 @@ class SkyfallPrefs(context: Context) {
             prefs.edit().putString(KEY_BASE, value.trim()).apply()
         }
 
-    var continuousVoice: Boolean
-        get() = prefs.getBoolean(KEY_CONTINUOUS, false)
+    /** Left edge of the status pill, or [UNSET] until the tester drags it. */
+    var pillX: Int
+        get() = prefs.getInt(KEY_PILL_X, UNSET)
         set(value) {
-            prefs.edit().putBoolean(KEY_CONTINUOUS, value).apply()
+            prefs.edit().putInt(KEY_PILL_X, value).apply()
+        }
+
+    var pillY: Int
+        get() = prefs.getInt(KEY_PILL_Y, UNSET)
+        set(value) {
+            prefs.edit().putInt(KEY_PILL_Y, value).apply()
         }
 
     /** System download id, or -1. Committed so a process death can still finish the move. */
@@ -59,6 +66,7 @@ class SkyfallPrefs(context: Context) {
         const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
         const val DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
         const val DEFAULT_OPENAI_BASE = "https://api.openai.com"
+        const val UNSET = Int.MIN_VALUE
 
         private const val KEY_GPU = "use_gpu"
         private const val KEY_VLM = "vlm_key"
@@ -66,6 +74,7 @@ class SkyfallPrefs(context: Context) {
         private const val KEY_MODEL = "vlm_model"
         private const val KEY_BASE = "vlm_base"
         private const val KEY_DOWNLOAD = "model_download_id"
-        private const val KEY_CONTINUOUS = "continuous_voice"
+        private const val KEY_PILL_X = "pill_x"
+        private const val KEY_PILL_Y = "pill_y"
     }
 }

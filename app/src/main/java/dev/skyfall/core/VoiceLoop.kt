@@ -4,7 +4,7 @@ object VoiceLoop {
     const val SILENCE_BUDGET_MS = 30_000L
 
     /** SpeechRecognizer.ERROR_SPEECH_TIMEOUT and ERROR_NO_MATCH. */
-    fun isSilence(errorCode: Int): Boolean = errorCode == 6 || errorCode == 7
+    fun isSilence(errorCode: Int): Boolean = SpeechErrors.isSilence(errorCode)
 
     fun isStop(utterance: String): Boolean {
         val word = utterance.trim().lowercase().trimEnd('.', '!', '?', '。')

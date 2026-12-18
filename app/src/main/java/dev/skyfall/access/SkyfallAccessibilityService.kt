@@ -59,7 +59,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
     private fun registerAccessibilityButton() {
         val callback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
             override fun onClicked(controller: AccessibilityButtonController) {
-                SkyfallApp.from(this@SkyfallAccessibilityService).runtime.startCommandVoice()
+                SkyfallApp.from(this@SkyfallAccessibilityService).runtime.onAccessibilityButton()
             }
         }
         buttonCallback = callback
