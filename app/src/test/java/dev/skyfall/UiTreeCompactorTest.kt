@@ -32,6 +32,33 @@ class UiTreeCompactorTest {
     }
 
     @Test
+    fun clickableParentKeepsNonClickableChildLabel() {
+        val tab = RawNode(
+            className = "android.view.View",
+            text = "",
+            contentDescription = "tab",
+            clickable = true,
+            editable = false,
+            scrollable = false,
+            children = listOf(
+                RawNode(
+                    className = "android.widget.TextView",
+                    text = "ALARM",
+                    contentDescription = "",
+                    clickable = false,
+                    editable = false,
+                    scrollable = false,
+                ),
+            ),
+        )
+        val nodes = UiTreeCompactor.compact(tab)
+        assertEquals(1, nodes.size)
+        assertTrue(nodes[0].clickable)
+        assertEquals("ALARM", nodes[0].text)
+        assertEquals("tab", nodes[0].contentDescription)
+    }
+
+    @Test
     fun inheritsRowTextAndDropsCoveredChildren() {
         val row = RawNode(
             className = "android.widget.LinearLayout",

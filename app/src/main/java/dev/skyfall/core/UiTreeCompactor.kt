@@ -78,15 +78,17 @@ object UiTreeCompactor {
 
     private fun enrich(node: RawNode): RawNode {
         val children = node.children.map { enrich(it) }
-        val blank = node.text.isBlank() && node.contentDescription.isBlank()
-        if (!blank || !(node.clickable || node.editable)) {
+        if (!(node.clickable || node.editable) || node.text.isNotBlank()) {
             return node.copy(children = children)
         }
+        // A tab is often a clickable parent whose visible word ("ALARM") sits on a
+        // non-clickable child. Put that word on the parent so the tap hits it.
         val inherited = collectText(children)
             .distinct()
             .joinToString(" ")
             .let { collapse(it) }
             .take(80)
+        if (inherited.isBlank()) return node.copy(children = children)
         return node.copy(children = children, text = inherited)
     }
 

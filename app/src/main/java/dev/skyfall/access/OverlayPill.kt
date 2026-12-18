@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
@@ -18,6 +19,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 object OverlayPill {
+    private const val TAG = "Skyfall"
     private var scope: CoroutineScope? = null
     private var windowManager: WindowManager? = null
     private var root: LinearLayout? = null
@@ -25,7 +27,8 @@ object OverlayPill {
     private var bodyView: TextView? = null
     private var stopButton: Button? = null
 
-    fun attach(service: SkyfallAccessibilityService, runtime: SkyfallRuntime) {
+    /** @return false when the accessibility window token is not ready yet. */
+    fun attach(service: SkyfallAccessibilityService, runtime: SkyfallRuntime): Boolean {
         detach()
         val manager = service.getSystemService(WindowManager::class.java)
         val density = service.resources.displayMetrics.density
@@ -72,7 +75,12 @@ object OverlayPill {
             y = px(28)
             width = (service.resources.displayMetrics.widthPixels * 0.92f).toInt()
         }
-        manager.addView(pill, params)
+        try {
+            manager.addView(pill, params)
+        } catch (error: WindowManager.BadTokenException) {
+            Log.w(TAG, "status pill token not ready", error)
+            return false
+        }
         windowManager = manager
         root = pill
         titleView = title
@@ -83,6 +91,7 @@ object OverlayPill {
         job.launch {
             runtime.overlay.collect { render(it) }
         }
+        return true
     }
 
     fun detach() {
