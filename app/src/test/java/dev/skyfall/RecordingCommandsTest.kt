@@ -21,6 +21,19 @@ class RecordingCommandsTest {
     private val chatField = field.copy(packageName = whatsapp, resourceId = "entry", text = "Message")
     private val send = control(7, "Send", whatsapp, "send")
 
+    @Test fun launcherIgnoresTheCommandFieldAndOldChatBubbles() {
+        val chat = listOf(
+            control(1, "Open Clock and tap Alarm", "dev.skyfall").copy(editable = true, focused = true),
+            control(2, "Open Clock and then what is on my screen", "dev.skyfall"),
+        )
+        assertEquals(AgentAction.OpenApp("Clock"), FastPath.match("Open Clock", chat))
+        assertNull(FastPath.visibleTap("Clock", chat))
+        val elsewhere = listOf(field.copy(text = "open clock and tap alarm"))
+        assertEquals(AgentAction.OpenApp("clock"), FastPath.match("open clock", elsewhere))
+        val tab = control(5, "Clock", "com.google.android.deskclock").copy(role = "tab")
+        assertEquals(AgentAction.Tap(5), FastPath.match("open Clock", listOf(tab)))
+    }
+
     @Test fun clockAndCalendarUseDedicatedAndroidScreens() {
         assertEquals(AgentAction.OpenPage(AgentAction.Page.ALARMS), FastPath.match("open the alarm clock", listOf(field)))
         for (words in listOf("create new event", "add new event", "create a new calendar event")) {
