@@ -3,6 +3,7 @@ package dev.skyfall.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -45,7 +46,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.skyfall.SkyfallApp
 import dev.skyfall.core.StandardEval
+import dev.skyfall.model.ModelInstall
 import dev.skyfall.model.ModelStatus
+import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
 
 @Composable
@@ -58,6 +61,7 @@ fun SkyfallScreen() {
     var command by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
     val status by runtime.modelStatus.collectAsState()
+    val transfer by runtime.modelTransfer.collectAsState()
     val runs by runtime.runs.collectAsState()
     val selfTest by runtime.selfTest.collectAsState()
     val busy by runtime.busy.collectAsState()
@@ -108,6 +112,7 @@ fun SkyfallScreen() {
                 ControlPage(
                     accessOn = accessOn,
                     status = status,
+                    transfer = transfer,
                     useGpu = runtime.prefs.useGpu,
                     busy = busy,
                     command = command,
@@ -115,6 +120,8 @@ fun SkyfallScreen() {
                     onCommand = { command = it },
                     onAccess = { runtime.openAccessibilitySettings() },
                     onGpu = { runtime.setGpu(it) },
+                    onDownload = { runtime.downloadModel() },
+                    onImport = { runtime.importModel(it) },
                     onVoice = {
                         if (listening) {
                             speech.stop()
@@ -159,6 +166,7 @@ private fun PageButton(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun ControlPage(
     accessOn: Boolean,
     status: ModelStatus,
+    transfer: ModelTransfer,
     useGpu: Boolean,
     busy: Boolean,
     command: String,
@@ -166,9 +174,14 @@ private fun ControlPage(
     onCommand: (String) -> Unit,
     onAccess: () -> Unit,
     onGpu: (Boolean) -> Unit,
+    onDownload: () -> Unit,
+    onImport: (Uri) -> Unit,
     onVoice: () -> Unit,
     onRun: () -> Unit,
 ) {
+    val importModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImport(uri)
+    }
     val runtime = SkyfallApp.from(LocalContext.current).runtime
     Section(title = "Accessibility") {
         Text(if (accessOn) "On" else "Off", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -183,6 +196,34 @@ private fun ControlPage(
         Text("${status.phase.name.lowercase()} · ${status.backendLabel}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(status.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(status.modelPath, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+        if (status.phase == ModelStatus.Phase.MISSING) {
+            Text(
+                ModelInstall.WIFI_NOTE,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (transfer.message.isNotBlank()) {
+                Text(
+                    transfer.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (transfer.running) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                )
+            }
+            Button(
+                onClick = onDownload,
+                enabled = !transfer.running,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Download model") }
+            OutlinedButton(
+                onClick = { importModel.launch(arrayOf("*/*")) },
+                enabled = !transfer.running,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Import from file") }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PageButton("CPU", !useGpu) { onGpu(false) }
             PageButton("GPU", useGpu) { onGpu(true) }

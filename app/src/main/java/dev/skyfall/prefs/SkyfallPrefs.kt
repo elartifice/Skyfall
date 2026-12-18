@@ -36,6 +36,13 @@ class SkyfallPrefs(context: Context) {
             prefs.edit().putString(KEY_BASE, value.trim()).apply()
         }
 
+    /** System download id, or -1. Committed so a process death can still finish the move. */
+    var modelDownloadId: Long
+        get() = prefs.getLong(KEY_DOWNLOAD, -1L)
+        set(value) {
+            prefs.edit().putLong(KEY_DOWNLOAD, value).commit()
+        }
+
     fun resolvedModel(): String = vlmModel.ifBlank {
         if (vlmProvider == PROVIDER_OPENAI) DEFAULT_OPENAI_MODEL else DEFAULT_GEMINI_MODEL
     }
@@ -52,5 +59,6 @@ class SkyfallPrefs(context: Context) {
         private const val KEY_PROVIDER = "vlm_provider"
         private const val KEY_MODEL = "vlm_model"
         private const val KEY_BASE = "vlm_base"
+        private const val KEY_DOWNLOAD = "model_download_id"
     }
 }
