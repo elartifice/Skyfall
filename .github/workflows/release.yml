@@ -68,7 +68,9 @@ jobs:
             "build-tools;35.0.0" \
             "build-tools;36.0.0" \
             "build-tools;36.1.0" \
-            "platform-tools"
+            "platform-tools" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
           status=$?
           set -e
           test "$status" -eq 0
@@ -110,7 +112,7 @@ jobs:
             "versionCode ${SKYFALL_VERSION_CODE}" \
             "sha256 ${SUM}" \
             "" \
-            "Install from the Update button in the app. The Gemma model under Android/data/dev.skyfall/files/models is not in this APK and is left in place." \
+            "Install from the Update button in the app. The Andy-Select file under Android/data/dev.skyfall/files/models is not in this APK and is left in place." \
             > "$NOTES"
           if gh release view "$SKYFALL_VERSION_CODE" >/dev/null 2>&1; then
             gh release upload "$SKYFALL_VERSION_CODE" skyfall.apk --clobber

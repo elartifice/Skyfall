@@ -26,14 +26,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Skyfall">
 
-        <!-- GPU backend on Tensor G3. Optional; CPU is the default. -->
-        <uses-native-library
-            android:name="libvndksupport.so"
-            android:required="false" />
-        <uses-native-library
-            android:name="libOpenCL.so"
-            android:required="false" />
-
         <activity
             android:name=".ui.MicTrampolineActivity"
             android:excludeFromRecents="true"

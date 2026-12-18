@@ -1,21 +1,17 @@
 package dev.skyfall.agent
 
+import dev.skyfall.core.ActionModel
 import dev.skyfall.core.AgentAction
-import dev.skyfall.core.AgentModelBackend
-import dev.skyfall.core.AnswerText
+import dev.skyfall.core.AndySelect
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.FastPath
-import dev.skyfall.core.ModelResponse
 import dev.skyfall.core.Paths
-import dev.skyfall.core.RawLog
-import dev.skyfall.core.RouterPrompt
 import dev.skyfall.core.RoutingConfig
 import dev.skyfall.core.RunSignals
 import dev.skyfall.core.ScreenSnap
 import dev.skyfall.core.StandardEval
 import dev.skyfall.core.StepLog
-import dev.skyfall.core.ToolCallParser
 import dev.skyfall.core.UiNode
 import dev.skyfall.core.UiTreeCompactor
 import dev.skyfall.core.VisionFallback
@@ -24,7 +20,7 @@ import kotlinx.coroutines.delay
 
 class SkyfallAgent(
     private val port: DevicePort,
-    private val model: AgentModelBackend,
+    private val model: ActionModel,
     private val vision: VisionFallback,
     private val signals: RunSignals,
     private val settle: Boolean = true,
@@ -76,16 +72,17 @@ class SkyfallAgent(
             }
         }
         val limit = maxModelSteps.coerceIn(1, RoutingConfig.MAX_MODEL_STEPS)
+        var previous = emptyList<dev.skyfall.core.AndySelect.Element>()
+        var first = true
         while (modelSteps < limit) {
             if (signals.stopped()) break
             if (modelSteps > 0) snap = port.captureScreen()
             modelSteps++
-            val step = routeWithModel(command, clause, snap, index(), note)
+            val step = routeWithAndy(command, clause, snap, index(), note, previous, first)
+            first = false
+            previous = AndySelect.fromNodes(snap.nodes)
             out += step
-            if (!step.executed) {
-                note = "${step.parsed.ifBlank { step.action }} → ${step.detail}"
-                continue
-            }
+            if (!step.executed) break
             if (!verify(step)) break
             val after = port.captureScreen()
             if (changed(snap.nodes, after.nodes) || satisfied(step, after.nodes)) break
@@ -106,65 +103,81 @@ class SkyfallAgent(
         }
     }
 
-    private suspend fun routeWithModel(
+    private suspend fun routeWithAndy(
         command: String,
         clause: String,
         snap: ScreenSnap,
         stepIndex: Int,
         last: String,
+        previous: List<AndySelect.Element>,
+        first: Boolean,
     ): StepLog {
         val nodes = snap.nodes
         val question = FastPath.isScreenQuestion(clause)
-        val observation = RouterPrompt.observation(nodes, snap.header)
         if (vision.configured && FastPath.needsPixels(clause, nodes)) {
             return askVision(command, clause, nodes, stepIndex)
         }
-        if (!model.ready) {
-            if (question && vision.configured) return askVision(command, clause, nodes, stepIndex)
-            return failed(command, stepIndex, Paths.GEMMA, "model not ready")
+        if (question) {
+            return failed(command, stepIndex, Paths.ANDY, "Andy picks an action. It does not describe the screen.")
         }
-        signals.overlay("Gemma 4 E2B", clause, null)
-        val user = RouterPrompt.user(clause, observation, last)
-        val prompt = RouterPrompt.system + "\n\n" + user
-        val response = model.complete(RouterPrompt.system, user)
-        if (signals.stopped()) {
-            return failed(command, stepIndex, Paths.GEMMA, "stopped", response, prompt)
+        if (!model.ready) return failed(command, stepIndex, Paths.ANDY, "model not ready")
+        val typed = FastPath.draftText(clause).orEmpty()
+        val elements = AndySelect.fromNodes(nodes)
+        val candidates = AndySelect.candidates(nodes, typed.ifBlank { null }, FastPath.openName(clause))
+        val history = listOfNotNull(last.takeIf { it.isNotBlank() })
+        val prompt = AndySelect.render(
+            goal = clause,
+            app = snap.header.packageName.ifBlank { snap.header.app },
+            history = history,
+            elements = elements,
+            candidates = candidates,
+            previous = previous.ifEmpty { null },
+            first = first,
+        )
+        signals.overlay("Andy", clause, null)
+        val started = System.nanoTime()
+        val scores = try {
+            model.score(prompt, candidates.map { it.json() })
+        } catch (error: Throwable) {
+            return failed(command, stepIndex, Paths.ANDY, error.message ?: "model failed", prompt = prompt)
         }
-        val action = actionFrom(response, clause, nodes)
-        if (action == null) {
-            if (question && vision.configured) return askVision(command, clause, nodes, stepIndex)
-            return failed(
-                command,
-                stepIndex,
-                Paths.GEMMA,
-                RawLog.withRaw(response.error ?: "no tool call", response.text),
-                response,
-                prompt,
-            )
+        val elapsed = (System.nanoTime() - started) / 1_000_000L
+        if (signals.stopped()) return failed(command, stepIndex, Paths.ANDY, "stopped", prompt = prompt)
+        val pick = AndySelect.decide(scores, candidates)
+        val raw = buildString {
+            append("confidence ")
+            append("%.3f".format(pick.confidence))
+            if (pick.candidate != null) append(" ").append(pick.candidate.json())
         }
-        val trace = Trace(prompt, response.text, action.traceLine())
-        return act(command, stepIndex, Paths.GEMMA, action, snap, trace, response.ttftMs, response.totalMs)
+        if (!pick.acted || pick.candidate == null) {
+            val percent = "%.0f".format(pick.confidence * 100)
+            val message = if (pick.candidate?.op == "handoff") {
+                "Andy handed this step back."
+            } else {
+                "Andy isn't sure ($percent%), so nothing was tapped."
+            }
+            return failed(command, stepIndex, Paths.ANDY, message, prompt = prompt, raw = raw)
+                .copy(totalMs = elapsed)
+        }
+        if (pick.candidate.op == "wait") {
+            return failed(command, stepIndex, Paths.ANDY, "Andy wants to wait.", prompt = prompt, raw = raw)
+                .copy(totalMs = elapsed)
+        }
+        val action = AndySelect.toAction(pick.candidate, typed)
+            ?: return failed(command, stepIndex, Paths.ANDY, "Andy isn't sure, so nothing was tapped.", prompt = prompt, raw = raw)
+        return act(
+            command,
+            stepIndex,
+            Paths.ANDY,
+            action,
+            snap,
+            Trace(prompt, raw, action.traceLine()),
+            modelMs = elapsed,
+        )
     }
 
     private fun missed(step: StepLog): Boolean =
         !step.executed && step.detail != "cancelled" && step.detail != "stopped"
-
-    private fun actionFrom(response: ModelResponse, clause: String, nodes: List<UiNode>): AgentAction? {
-        val question = FastPath.isScreenQuestion(clause)
-        for (call in response.calls) {
-            val action = ToolCallParser.toAction(call)
-            if (action is AgentAction.Answer && AnswerText.isEcho(action.text, clause)) continue
-            if (action is AgentAction.Type && action.nodeId == 0) {
-                val field = nodes.firstOrNull { it.editable && it.focused }
-                    ?: nodes.singleOrNull { it.editable }
-                if (field != null) return AgentAction.Type(field.id, action.text)
-            }
-            return action
-        }
-        if (!question || response.error != null) return null
-        val text = AnswerText.fromModel(response.text, clause) ?: return null
-        return AgentAction.Answer(text)
-    }
 
     private suspend fun askVision(
         command: String,
@@ -273,8 +286,8 @@ class SkyfallAgent(
         stepIndex: Int,
         path: String,
         detail: String,
-        response: ModelResponse? = null,
         prompt: String = "",
+        raw: String = "",
     ): StepLog = StepLog(
         command = command,
         step = stepIndex,
@@ -282,13 +295,13 @@ class SkyfallAgent(
         action = "none",
         tool = "",
         args = emptyMap(),
-        ttftMs = response?.ttftMs ?: 0,
-        totalMs = response?.totalMs ?: 0,
+        ttftMs = 0,
+        totalMs = 0,
         executed = false,
         pass = false,
         detail = detail,
         prompt = prompt,
-        raw = response?.text.orEmpty(),
+        raw = raw,
     )
 
     private fun changed(before: List<UiNode>, after: List<UiNode>): Boolean =
@@ -308,11 +321,11 @@ class SkyfallAgent(
     private fun titleFor(path: String): String = when (path) {
         Paths.FAST -> "Fast path"
         Paths.VLM -> "Vision fallback"
-        else -> "Gemma 4 E2B"
+        else -> "Andy"
     }
 
     private fun fastTrace(snap: ScreenSnap): String =
-        "(not sent to Gemma)\n" + RouterPrompt.observation(snap.nodes, snap.header)
+        "(not sent to Andy)\n" + UiTreeCompactor.observe(snap.nodes)
 
     private data class Trace(val prompt: String = "", val raw: String = "", val parsed: String = "")
 }

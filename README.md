@@ -1,6 +1,6 @@
 # Skyfall
 
-Skyfall is a small Kotlin app for a Pixel 8 Pro. It runs voice commands with a deterministic accessibility fast path, then on-device Gemma 4 E2B, then an optional vision model.
+Skyfall is a small Kotlin app for a Pixel 8 Pro. It runs voice commands with a deterministic accessibility fast path, then on-device Andy-Select v2 2B, then an optional vision model.
 
 The pass/kill bar is in [SPEC.md](SPEC.md).
 
@@ -12,21 +12,21 @@ utterance
   -> each clause
        obvious?  fast-path   tap a visible label, type, send, scroll, back, openApp
        pixels?    vlm-fallback   only if you saved an API key
-       else       gemma-4-e2b    one tool call, thinking off
-write action (type, or a tap labeled Send / Delete / Pay / Confirm / Submit)
+       else       andy-select    picks one action from the tree, up to 5 steps
+write action (type, or a tap labeled Send / Delete / Pay / Confirm / Submit, or Post)
   -> 5 second countdown on the status pill
   -> Cancel does nothing
 ```
 
-Tool arguments stay at one or two: `tap(nodeId)`, `scroll(direction)`, `type(nodeId, text)`, `back()`, `openApp(name)`, `answer(text)`.
+Andy-Select does not write the words. Type, send, and post text is parsed from the command. Andy only chooses the field or the button. A low-confidence pick, or `handoff`, is shown on the pill and does nothing.
 
-`AgentModelBackend` is the seam for another runtime (Hexagon, Tensor G5). The fast path, safeguard, and benchmark do not know about LiteRT.
+`ActionModel` is the seam for the runtime. The fast path and the write safeguard do not know about llama.cpp.
 
-The model is not in the APK. CPU is the default: Mali-G715 on Tensor G3 has corrupted digits and punctuation in LiteRT-LM JSON. Thinking is off. Context is capped at 2048 tokens so the 2.5 GB weights fit a 12 GB phone.
+The model is not in the APK. It is [andy-select-v2-2b-Q4_K_M.gguf](https://huggingface.co/corbanyax/andy-select-v2-2b-GGUF) (about 1.3 GB). llama.cpp runs it on the CPU, 4 threads, arm64 with dotprod and i8mm, so a Pixel 8 Pro can load it and a phone without i8mm cannot. The prompt state stays warm between the candidates of one step. Context is 4096 tokens.
 
 ## Build
 
-Java 17+ and Android SDK 35. LiteRT-LM 0.21.0 is Java 25 bytecode, so the build uses Android Gradle Plugin 9.5.3 and Gradle 9.6, whose D8 can dex it. Compose stays on the 2026.06 BOM, which still compiles against SDK 35.
+Java 17+ and Android SDK 35, NDK 27.2.12479018, and CMake 3.22.1. The first build clones llama.cpp `b13465` into `third_party/` (gitignored) and cross-compiles the arm64 JNI library. Compose stays on the 2026.06 BOM, which still compiles against SDK 35.
 
 ```bash
 export ANDROID_HOME="$HOME/android-sdk"   # or your SDK path
@@ -49,54 +49,46 @@ A debug APK is signed with the machine that built it, so a later build from anot
 
 The first launch is a short setup: turn on accessibility, allow the microphone, and download the model. Skip lands in the chat. Enable the service from **Settings** with **Turn on Skyfall**, then allow **Skyfall** in Accessibility settings. The status pill rests in the lower middle of the screen. Drag it if you want it somewhere else.
 
-### Download Gemma 4 E2B
+### Download Andy-Select v2 2B
 
-On the phone, open **Settings**. While the model is missing, tap **Download model** (about 2.5 GB; the screen says to use Wi-Fi) or **Import from file** for a `.litertlm` already on the device. A file under 100 MB is rejected, then Skyfall loads the file from the path below. The commands here are the computer-side alternative.
+On the phone, open **Settings**. While the model is missing, tap **Download model** (about 1.3 GB; the screen says to use Wi-Fi) or **Import from file** for the `.gguf` already on the device. Skyfall checks the size and the published sha256 before it loads the file. A mismatch is deleted. The commands here are the computer-side alternative.
 
-Accept the Gemma license on Hugging Face, then download `gemma-4-E2B-it.litertlm` from [`litert-community/gemma-4-E2B-it-litert-lm`](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) (about 2.5 GB):
+Download `andy-select-v2-2b-Q4_K_M.gguf` from [`corbanyax/andy-select-v2-2b-GGUF`](https://huggingface.co/corbanyax/andy-select-v2-2b-GGUF):
 
 ```bash
 pip install -U huggingface_hub
-huggingface-cli download litert-community/gemma-4-E2B-it-litert-lm \
-  gemma-4-E2B-it.litertlm --local-dir .
-```
-
-Or, with a token:
-
-```bash
-curl -L -H "Authorization: Bearer $HF_TOKEN" \
-  -o gemma-4-E2B-it.litertlm \
-  https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm
+huggingface-cli download corbanyax/andy-select-v2-2b-GGUF \
+  andy-select-v2-2b-Q4_K_M.gguf --local-dir .
 ```
 
 ### Push the model
 
-The app loads `getExternalFilesDir(null)/models/gemma-4-E2B-it.litertlm`:
+The app loads `getExternalFilesDir(null)/models/andy-select-v2-2b-Q4_K_M.gguf`:
 
 ```text
-/sdcard/Android/data/dev.skyfall/files/models/gemma-4-E2B-it.litertlm
+/sdcard/Android/data/dev.skyfall/files/models/andy-select-v2-2b-Q4_K_M.gguf
 ```
 
 Install and launch the app once so the directory exists, then:
 
 ```bash
 adb shell mkdir -p /sdcard/Android/data/dev.skyfall/files/models
-adb push gemma-4-E2B-it.litertlm /sdcard/Android/data/dev.skyfall/files/models/gemma-4-E2B-it.litertlm
+adb push andy-select-v2-2b-Q4_K_M.gguf /sdcard/Android/data/dev.skyfall/files/models/andy-select-v2-2b-Q4_K_M.gguf
 ```
 
 Android 14+ often rejects `adb push` into `Android/data`. The debug build also accepts the same file name under the app's internal files dir. Pipe it in as the app user (the shell can read `/data/local/tmp`; the app user can write its own files):
 
 ```bash
-adb push gemma-4-E2B-it.litertlm /data/local/tmp/gemma-4-E2B-it.litertlm
+adb push andy-select-v2-2b-Q4_K_M.gguf /data/local/tmp/andy-select-v2-2b-Q4_K_M.gguf
 adb shell run-as dev.skyfall mkdir -p files/models
-adb shell "cat /data/local/tmp/gemma-4-E2B-it.litertlm | run-as dev.skyfall sh -c 'cat > files/models/gemma-4-E2B-it.litertlm'"
+adb shell "cat /data/local/tmp/andy-select-v2-2b-Q4_K_M.gguf | run-as dev.skyfall sh -c 'cat > files/models/andy-select-v2-2b-Q4_K_M.gguf'"
 ```
 
-A file under 100 MB is treated as a truncated download. Reopen Skyfall. The model row should leave "missing" and warm for a few seconds (about 5–10s the first time). The accessibility service keeps the process, and the engine, alive.
+A file under 1 GB is treated as a truncated download. Reopen Skyfall. The model row should leave "missing" and load on the CPU. The accessibility service keeps the process, and the engine, alive.
 
 ## Run the five commands
 
-Open **Settings**, then **Advanced**. Run all five, in order, with the phone unlocked:
+Say them, or type them in the chat, with the phone unlocked:
 
 | # | Utterance | Pass |
 | --- | --- | --- |
@@ -104,15 +96,11 @@ Open **Settings**, then **Advanced**. Run all five, in order, with the phone unl
 | 2 | Scroll down and then scroll up | fast path, each step under 2s |
 | 3 | Open Clock and tap Alarm | fast path, each step under 2s |
 | 4 | Go back | fast path, under 2s |
-| 5 | What is on this screen? | non-empty answer from Gemma, or from the vision model if the tree is empty and a key is set |
+| 5 | What is on this screen? | a vision answer when a key is set and the tree is thin; otherwise Andy says it does not describe the screen |
 
-The log line for each step is `path`, `ttft`, `total ms`, and pass/fail. Paths are `fast-path`, `gemma-4-e2b`, and `vlm-fallback`. **Copy JSON** writes `benchmark/last-run.json` under the app's external files dir and copies the same text.
+Paths are `fast-path`, `andy-select`, and `vlm-fallback`. **Copy JSON** in Settings → Developer writes `benchmark/last-run.json` under the app's external files dir and copies the same text.
 
 Voice uses the platform `SpeechRecognizer` (no extra speech binary). The text field is there for the same commands without talking.
-
-### CPU vs GPU JSON self-test
-
-In **Settings → Advanced**, run **JSON self-test** on CPU. Switch to GPU in **Settings** (the engine reloads) and run it again. Each of the five prompts must come back as valid tool JSON. If GPU fails validity or mangles digits, stay on CPU.
 
 ## Vision fallback
 
@@ -124,7 +112,7 @@ In **Settings**, pick Gemini or an OpenAI-compatible endpoint, paste a key, and 
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-Unit tests cover UI-tree compaction, fast-path routing (including the five commands, without calling a model), the tool-call JSON parser, the write-action detector, the benchmark judge, speech-recognizer error text, the status-pill position (so it stays off the back-gesture edges), and the release version check (versionCode comparison and GitHub release JSON). Loading Gemma and measuring the 2 second bar happens on the Pixel.
+Unit tests cover UI-tree compaction, fast-path routing (including the Clock tabs and the X compose commands, without calling a model), the Andy prompt and the confidence rule, the write-action detector, speech-recognizer error text, the status-pill position (so it stays off the back-gesture edges), and the release version check (versionCode comparison and GitHub release JSON). Loading the GGUF and measuring a step happens on an arm64 phone.
 
 ## Accessibility button and continuous voice
 
@@ -132,7 +120,7 @@ Tap the status pill, or the system accessibility button, to start listening from
 
 On a Pixel: Settings → Accessibility → Skyfall, and turn the shortcut on as **Accessibility button**. After this update, turn Skyfall off and on once so the service label is read. The button is the person-shaped icon at the bottom of the screen. The same shortcut screen can use **Hold volume keys** or the accessibility gesture instead. Allow the microphone when Skyfall asks. Android 14 and 15 only let a background app open the mic after a microphone foreground service is started while an activity of ours is visible. Skyfall starts that service from the chat screen, and keeps it running, so later taps on the accessibility button do not bring the chat forward. The service does not record audio itself. Speech uses the on-device recognizer when it returns words, and otherwise the default recognizer. Errors show on the pill in plain words and listening continues.
 
-"Open Bluetooth settings" (and the same shape for Wi-Fi, network, display, sound, battery, and location) opens that Settings screen directly. If a fast-path action fails, that step is handed to Gemma.
+"Open Bluetooth settings" (and the same shape for Wi-Fi, network, display, sound, battery, and location) opens that Settings screen directly. If a fast-path action fails, that step is handed to Andy.
 
 ## Updates
 
@@ -140,7 +128,7 @@ GitHub Actions (push to `main`, or **Run workflow**) runs the unit tests, signs 
 
 Signing uses three repository secrets. The alias inside the keystore is `skyfall`, and the certificate is `CN=Skyfall Release`. A release build without those secrets fails. Debug keys are not used. Do not commit the keystore or the passwords.
 
-Settings → Developer records, for each command, the route, the exact prompt sent to Gemma (including the screen list), Gemma's raw output, the parsed action, and the result. **Copy JSON** writes that trace to `benchmark/last-run.json` and the clipboard.
+Settings → Developer records, for each command, the route, the exact prompt sent to Andy (including the screen list), the confidence and chosen action, and the result. **Copy JSON** writes that trace to `benchmark/last-run.json` and the clipboard.
 
 - `SKYFALL_KEYSTORE_BASE64`
 - `SKYFALL_KEYSTORE_PASSWORD`
@@ -148,7 +136,7 @@ Settings → Developer records, for each command, the route, the exact prompt se
 
 On launch, and from **Check for updates** in Settings, the app calls `GET /repos/elartifice/Skyfall/releases/latest` with no token. Offline and rate limits stay quiet on that automatic check. A newer versionCode shows an **Update available** banner and **Update to vX**. The APK is downloaded into the app cache and installed with PackageInstaller. If Skyfall is not allowed to install unknown apps, the button opens that Settings screen first.
 
-The Gemma file at `getExternalFilesDir()/models/gemma-4-E2B-it.litertlm` is not part of the update. The download path is the cache file `skyfall-update.apk`.
+The Andy-Select file at `getExternalFilesDir()/models/andy-select-v2-2b-Q4_K_M.gguf` is not part of the update. The download path is the cache file `skyfall-update.apk`.
 
 The first release-signed install cannot replace a debug-signed one:
 
@@ -160,4 +148,4 @@ Later updates install from the button and leave the model in place.
 
 ## License
 
-Code is MIT. `gemma-4-E2B-it.litertlm` is Gemma, under Google's Gemma license, and is not redistributed here.
+Code is MIT. `andy-select-v2-2b-Q4_K_M.gguf` is not redistributed here. Its license is on the model card.

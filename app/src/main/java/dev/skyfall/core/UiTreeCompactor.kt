@@ -31,10 +31,10 @@ object UiTreeCompactor {
         if (root == null || maxNodes <= 0) return emptyList()
         val enriched = enrich(root)
         val kept = ArrayList<RawNode>()
-        fun visit(node: RawNode, ancestorLabel: String?, inList: Boolean) {
+        fun visit(node: RawNode, ancestorLabel: String?, inList: Boolean, depth: Int) {
             if (kept.size >= maxNodes) return
             if (!node.visible) {
-                node.children.forEach { visit(it, ancestorLabel, inList) }
+                node.children.forEach { visit(it, ancestorLabel, inList, depth + 1) }
                 return
             }
             val label = displayLabel(node)
@@ -43,12 +43,12 @@ object UiTreeCompactor {
                 label.isNotBlank() &&
                 ancestorLabel.lowercase().contains(label.lowercase())
             val keep = !covered && shouldKeep(node)
-            if (keep) kept += node
+            if (keep) kept += node.copy(depth = depth)
             val nextAncestor = if (keep && label.isNotBlank()) label else ancestorLabel
             val childInList = inList || shortClass(node.className) in lists
-            node.children.forEach { visit(it, nextAncestor, childInList) }
+            node.children.forEach { visit(it, nextAncestor, childInList, depth + 1) }
         }
-        visit(enriched, null, false)
+        visit(enriched, null, inList = false, depth = 0)
         val ordered = if (kept.any { !it.bounds.isEmpty }) {
             kept.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
         } else {
@@ -111,6 +111,8 @@ object UiTreeCompactor {
         checked = node.checked,
         focused = node.focused,
         bounds = node.bounds,
+        depth = node.depth,
+        resourceId = node.resourceId,
     )
 
     private fun enrich(node: RawNode, inList: Boolean = false): RawNode {

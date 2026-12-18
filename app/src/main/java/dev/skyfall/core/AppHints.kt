@@ -1,6 +1,6 @@
 package dev.skyfall.core
 
-/** One line of app knowledge for Gemma. The fast path does not read these. */
+/** One line of app knowledge kept on the screen header. The fast path does not read these. */
 object AppHints {
     fun line(packageName: String, appLabel: String): String {
         val pkg = packageName.lowercase()

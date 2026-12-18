@@ -71,6 +71,7 @@ private fun skyfallVersionCode(): Int {
 android {
     namespace = "dev.skyfall"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "dev.skyfall"
@@ -80,7 +81,22 @@ android {
         versionName = envText("SKYFALL_VERSION_NAME").ifEmpty { "0.1.${skyfallVersionCode()}" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += "arm64-v8a"
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DLLAMA_SRC=${rootProject.projectDir}/third_party/llama.cpp",
+                    "-DANDROID_STL=c++_shared",
+                )
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 
@@ -148,7 +164,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.code.gson:gson:2.14.0")
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.compose.ui:ui-test-junit4")
@@ -161,6 +176,17 @@ dependencies {
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }
+
+val llamaHeader = rootProject.layout.projectDirectory.file("third_party/llama.cpp/include/llama.h")
+tasks.register<Exec>("fetchLlama") {
+    onlyIf { !llamaHeader.asFile.exists() }
+    commandLine(
+        "git", "clone", "--depth", "1", "--branch", "b13465",
+        "https://github.com/ggml-org/llama.cpp.git",
+        rootProject.layout.projectDirectory.dir("third_party/llama.cpp").asFile.absolutePath,
+    )
+}
+tasks.named("preBuild").configure { dependsOn("fetchLlama") }
 
 tasks.matching { it.name == "assembleRelease" || it.name == "packageRelease" }.configureEach {
     doFirst {

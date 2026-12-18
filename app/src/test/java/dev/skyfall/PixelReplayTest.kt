@@ -2,17 +2,15 @@ package dev.skyfall
 
 import dev.skyfall.agent.SkyfallAgent
 import dev.skyfall.core.AgentAction
-import dev.skyfall.core.AgentModelBackend
+import dev.skyfall.core.ActionModel
 import dev.skyfall.core.AppHints
 import dev.skyfall.core.Bounds
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
-import dev.skyfall.core.ModelResponse
+import dev.skyfall.core.AndySelect
 import dev.skyfall.core.NoVision
-import dev.skyfall.core.ParsedToolCall
 import dev.skyfall.core.Paths
 import dev.skyfall.core.RawNode
-import dev.skyfall.core.RouterPrompt
 import dev.skyfall.core.RunSignals
 import dev.skyfall.core.ScreenHeader
 import dev.skyfall.core.ScreenSnap
@@ -118,34 +116,36 @@ class PixelReplayTest {
     }
 
     @Test
-    fun observationIsRolesAndLabelsAndThePromptMatchesIt() {
+    fun observationIsRolesAndLabelsAndAndyPromptUsesTheTree() {
         val clock = snap("Clock", "com.google.android.deskclock", clockTree())
-        val text = RouterPrompt.observation(clock.nodes, clock.header)
-        assertTrue(text.startsWith("App: Clock — Alarms. Keyboard: hidden."))
+        val text = UiTreeCompactor.observe(clock.nodes)
         assertTrue(text.contains("[${idOf(clock, "Alarms")}] tab \"Alarms\" {selected}"))
         assertTrue(text.contains("tab \"Clock\""))
         assertTrue(text.contains("tab \"Timer\""))
-        assertTrue(text.contains(AppHints.line("com.google.android.deskclock", "Clock")))
         assertFalse(text.contains("NavigationBar"))
-        assertFalse(text.contains("com.google.android.deskclock"))
         assertFalse(text.contains("bounds"))
+        assertTrue(clock.header.hint.contains("Clock"))
 
         val chats = snap("WhatsApp", "com.whatsapp", chatListTree())
-        val list = RouterPrompt.observation(chats.nodes, chats.header)
+        val list = UiTreeCompactor.observe(chats.nodes)
         assertTrue(list.contains("item \"Marc · How are you?\""))
-        assertTrue(list.contains("Hint: chats are list rows"))
 
-        assertTrue(RouterPrompt.system.contains("Android phone"))
-        assertTrue(RouterPrompt.system.contains("tap 2"))
-        assertTrue(RouterPrompt.system.contains("type 5 how are you"))
-        assertTrue(RouterPrompt.system.contains("open Mark's chat"))
-        val user = RouterPrompt.user("open timers", text, "")
-        assertTrue(user.contains("Command: open timers"))
-        assertTrue(user.contains("Last: none"))
-        listOf("tap 2", "tap 7", "type 5 how are you", "tap 6", "scroll down", "back", "open_app Clock", "done", "answer Alarm tab")
-            .forEach { sample ->
-                assertTrue(sample, Regex(RouterPrompt.actionRegex).matches(sample))
-            }
+        val elements = AndySelect.fromNodes(clock.nodes)
+        val prompt = AndySelect.render(
+            goal = "open timers",
+            app = clock.header.packageName,
+            history = emptyList(),
+            elements = elements,
+            candidates = AndySelect.candidates(clock.nodes, null, "timers"),
+            first = true,
+        )
+        assertTrue(prompt.contains("Goal: open timers"))
+        assertTrue(prompt.contains("Current app: com.google.android.deskclock"))
+        assertTrue(prompt.contains("first screen of the task"))
+        assertTrue(prompt.contains("Allowed actions:"))
+        assertTrue(prompt.contains("{\"op\":\"handoff\"}"))
+        assertTrue(prompt.contains("{\"op\":\"open_app\",\"app\":\"timers\"}"))
+        assertTrue(prompt.endsWith("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
     }
 
     @Test
@@ -168,21 +168,18 @@ class PixelReplayTest {
     }
 
     @Test
-    fun gemmaRetriesWhenTheScreenDoesNotChangeAndStopsAtThree() = runBlocking {
+    fun andyRetriesWhenTheScreenDoesNotChangeAndStopsAtTheCap() = runBlocking {
         val nodes = UiTreeCompactor.compact(clockTree())
-        var replies = 0
-        val model = object : AgentModelBackend {
+        val model = object : ActionModel {
             override val ready = true
             var calls = 0
-            override suspend fun complete(system: String, user: String): ModelResponse {
+            override suspend fun score(prompt: String, continuations: List<String>): DoubleArray {
                 calls++
-                replies++
-                val call = if (replies == 1) {
-                    ParsedToolCall("tap", mapOf("nodeId" to nodes.first().id.toString()))
-                } else {
-                    ParsedToolCall("done", emptyMap())
+                return DoubleArray(continuations.size) { index ->
+                    val text = continuations[index]
+                    val wanted = if (calls == 1) text.startsWith("{\"op\":\"tap\"") && index == 0 else text.contains("\"done\"")
+                    if (wanted) 0.0 else -40.0
                 }
-                return ModelResponse(call.name, listOf(call), true, 10, 40)
             }
         }
         val steps = SkyfallAgent(
@@ -191,11 +188,11 @@ class PixelReplayTest {
             NoVision,
             AllowWrites,
             settle = false,
-            maxModelSteps = 3,
+            maxModelSteps = 5,
         ).run("do something unusual")
         assertEquals(2, model.calls)
         assertEquals("done", steps.last().tool)
-        assertTrue(steps.last().prompt.contains("no change") || steps.last().prompt.contains("Last:"))
+        assertTrue(steps.last().prompt.contains("no change"))
     }
 
     @Test
@@ -381,10 +378,10 @@ class PixelReplayTest {
         bounds = bounds,
     )
 
-    private class BoomModel : AgentModelBackend {
+    private class BoomModel : ActionModel {
         var calls = 0
         override val ready = true
-        override suspend fun complete(system: String, user: String): ModelResponse {
+        override suspend fun score(prompt: String, continuations: List<String>): DoubleArray {
             calls++
             error("model should not run")
         }

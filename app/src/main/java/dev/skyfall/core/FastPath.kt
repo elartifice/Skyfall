@@ -125,6 +125,27 @@ object FastPath {
     }
 
     /** A visible row for an app name that was not installed. */
+    /** Text the user asked to type, even when the field is not obvious yet. */
+    fun draftText(utterance: String): String? {
+        val collapsed = collapse(utterance).trimEnd('.', '!', '?').trim()
+        if (!typeHead.containsMatchIn(collapsed)) return null
+        val rest = typeHead.replace(collapsed, "").trim().trim('"', '\'')
+        if (rest.isEmpty()) return null
+        val sep = typeSep.findAll(rest).lastOrNull() ?: return rest
+        val text = rest.substring(0, sep.range.first).trim().trim('"', '\'')
+        return text.ifBlank { null }
+    }
+
+    /** App name from "open X", used when Andy has to choose the launch. */
+    fun openName(utterance: String): String? {
+        val collapsed = collapse(utterance).trimEnd('.', '!', '?').trim()
+        val match = openPattern.matchEntire(collapsed) ?: return null
+        val name = stripAppFluff(match.groupValues[1])
+        if (name.isBlank() || connector.containsMatchIn(name)) return null
+        if (SettingsIntents.resolve(name) != null) return null
+        return name
+    }
+
     fun visibleTap(name: String, nodes: List<UiNode>): AgentAction.Tap? {
         val query = targetQuery(stripAppFluff(name))
         val node = bestNode(query, nodes, editableOnly = false) ?: return null

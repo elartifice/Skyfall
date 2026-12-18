@@ -129,6 +129,10 @@ class SkyfallAccessibilityService : AccessibilityService() {
             is AgentAction.OpenSettings -> openSettings(ready.intentAction)
             is AgentAction.Answer -> ExecResult(ready.text.isNotBlank(), ready.text)
             is AgentAction.Done -> ExecResult(true, "done")
+            is AgentAction.Home -> {
+                val ok = performGlobalAction(GLOBAL_ACTION_HOME)
+                ExecResult(ok, if (ok) "home" else "home failed")
+            }
         }
     }
 
@@ -380,6 +384,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
             focused = info.isFocused,
             checkable = info.isCheckable,
             bounds = Bounds(rect.left, rect.top, rect.right, rect.bottom),
+            resourceId = info.viewIdResourceName?.substringAfterLast('/').orEmpty(),
             children = children,
         )
     }

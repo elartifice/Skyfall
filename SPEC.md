@@ -7,8 +7,8 @@ A tiny Kotlin Android app can run five real voice commands on a Pixel 8 Pro
 
 1. A deterministic accessibility fast path for obvious actions, with no model
    in the loop, in under 2 seconds.
-2. On-device Gemma 4 E2B (`gemma-4-E2B-it.litertlm`) through LiteRT-LM
-   `0.21.0`, thinking off, for one UI-tree step the fast path cannot see.
+2. On-device Andy-Select v2 2B (`andy-select-v2-2b-Q4_K_M.gguf`) through
+   llama.cpp on the CPU, for up to five UI-tree steps the fast path cannot see.
 3. An optional frontier vision model, only when the tree is too thin or the
    question is about pixels, using a key the user typed into local preferences.
 
@@ -20,23 +20,22 @@ If this fails, a bigger shell will not fix it.
 
 - `./gradlew testDebugUnitTest assembleDebug` is green.
 - The APK does not contain the model. The file is loaded from
-  `getExternalFilesDir(null)/models/gemma-4-E2B-it.litertlm`.
-- Fast-path commands never call Gemma. Each fast-path step finishes in
+  `getExternalFilesDir(null)/models/andy-select-v2-2b-Q4_K_M.gguf`.
+- Fast-path commands never call Andy. Each fast-path step finishes in
   under 2 seconds, not counting the window-settle wait after `openApp`.
-- Routing keeps thinking off (`ThinkingConfig(enableThinking = false,
-  thinkingTokenBudget = 0)`) and defaults to `Backend.CPU()`.
-- Typing, and taps whose label is Send, Delete, Pay, Confirm, or Submit,
+- Andy runs on the CPU (4 threads, arm64 dotprod and i8mm). A pick below
+  the published confidence threshold, or `handoff`, does not touch the screen.
+- Typing, and taps whose label is Send, Delete, Pay, Confirm, Submit, or Post,
   wait 5 seconds on the status pill and do nothing if Cancel is pressed.
-- The benchmark records, per step, `fast-path` / `gemma-4-e2b` /
-  `vlm-fallback`, TTFT, total ms, and pass/fail, and can export that log.
+- The log records, per step, `fast-path` / `andy-select` /
+  `vlm-fallback`, total ms, and pass/fail, and can export that log.
 
 **Kill**
 
 - The four obvious action commands call the model, miss the target, or
   take 2 seconds or more on the fast path.
-- The project does not compile against
-  `com.google.ai.edge.litertlm:litertlm-android:0.21.0`.
-- GPU is the default, or thinking is left on for routing.
+- The project does not compile the llama.cpp JNI for arm64-v8a.
+- Andy is asked to invent the text of a type or a post.
 - A write action fires with no cancel window.
 
 The phone run is the real pass. This repo proves the routing, the safeguard,
@@ -53,12 +52,7 @@ under 2 seconds. The question must return a non-empty answer.
 | 2 | Scroll down and then scroll up | `scroll(down)` then `scroll(up)` |
 | 3 | Open Clock and tap Alarm | `openApp(Clock)`, then a tap whose label contains "alarm" |
 | 4 | Go back | `back()` |
-| 5 | What is on this screen? | `answer` from `gemma-4-e2b`, or from `vlm-fallback` when a key is set and the tree is thin or the question is visual |
-
-A separate 5-prompt JSON self-test (tap, scroll, type, openApp, answer)
-records TTFT, total ms, and JSON validity for the selected CPU or GPU
-backend. Mali-G715 has corrupted digits and punctuation in LiteRT-LM JSON;
-CPU stays the default until that self-test is clean on GPU.
+| 5 | What is on this screen? | `answer` from `vlm-fallback` when a key is set and the tree is thin or the question is visual. Andy does not describe the screen. |
 
 ## Architecture
 
@@ -69,33 +63,21 @@ utterance
        fast path?  -> execute
        else screen question that needs pixels, and a VLM key is set?
                    -> screenshot + HTTP vision model
-       else        -> Gemma 4 E2B, one tool call, execute
+       else        -> Andy-Select, one scored action, up to 5 steps
 write action? -> 5s pill countdown -> Cancel aborts
 ```
 
-Tool schemas stay at one or two arguments: `tap(nodeId)`,
-`scroll(direction)`, `type(nodeId, text)`, `back()`, `openApp(name)`,
-`answer(text)`.
+`ActionModel` scores candidate JSON strings. Another backend implements
+`score()` and leaves the fast path and the safeguard alone.
 
-`AgentModelBackend` is the only thing Gemma-specific. Another backend
-(Hexagon, Tensor G5, a fake in tests) implements `complete()` and leaves
-the fast path, safeguard, and benchmark alone.
+The prompt is the published Andy-Select v2 template: accessibility-tree
+lines with class, label, resource id, centre, and flags, then the allowed
+actions as compact JSON. Andy picks one of tap, type, scroll, open_app,
+back, home, wait, done, or handoff, with a confidence. The text of a type
+action is taken from the command.
 
-The UI tree sent to the model is a numbered list of actionable rows in
-reading order, with a one-line header for the app and the keyboard:
-
-```
-App: Clock — Alarm. Keyboard: hidden.
-[id] role "label" {state}
-```
-
-Class names, packages, and coordinates are not in that list. A list row is
-one item. Gemma replies with one line (`tap 2`, `type 5 hello`, `open_app Clock`,
-`back`, `scroll down`, `done`, `answer ...`). Tool-call JSON is still accepted.
-
-Context is capped (`maxNumTokens = 2048`, `maxOutputToken = 256`) so the
-2.5 GB weights stay usable on 12 GB. Vision and audio towers are not
-loaded; pixels go to the optional HTTP client.
+Context is 4096 tokens. The Q4_K_M file is about 1.3 GB. Pixels go to the
+optional HTTP client.
 
 ## Out of scope
 

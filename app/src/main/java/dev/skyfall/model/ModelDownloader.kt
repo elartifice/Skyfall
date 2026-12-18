@@ -23,8 +23,8 @@ data class ModelTransfer(
 )
 
 /**
- * Downloads the Gemma file with [DownloadManager], or copies a user-picked
- * `.litertlm` into [ModelLocator.external].
+ * Downloads the Andy-Select GGUF with [DownloadManager], or copies a user-picked
+ * file into [ModelLocator.external]. The installed file must match the published checksum.
  */
 class ModelDownloader(
     context: Context,
@@ -73,7 +73,7 @@ class ModelDownloader(
         val staging = ModelInstall.stagingFile(ModelLocator.external(app))
         if (staging.exists()) staging.delete()
         val request = DownloadManager.Request(Uri.parse(ModelInstall.DOWNLOAD_URL))
-            .setTitle("Gemma 4 E2B")
+            .setTitle("Andy-Select v2 2B")
             .setDescription(ModelInstall.WIFI_NOTE)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(app, null, "models/${ModelInstall.STAGING_FILE_NAME}")
@@ -183,6 +183,12 @@ class ModelDownloader(
     private suspend fun apply(result: ModelInstall.Result) {
         when (result) {
             is ModelInstall.Result.Installed -> {
+                val installed = ModelLocator.external(app)
+                if (!ModelInstall.checksumMatches(installed)) {
+                    installed.delete()
+                    _transfer.value = ModelTransfer(message = "Checksum did not match the published Andy-Select file.")
+                    return
+                }
                 _transfer.value = ModelTransfer(running = true, message = "Loading model")
                 onInstalled()
                 _transfer.value = ModelTransfer()

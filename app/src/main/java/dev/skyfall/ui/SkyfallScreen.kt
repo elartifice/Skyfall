@@ -60,7 +60,6 @@ fun SkyfallScreen() {
     val status by runtime.modelStatus.collectAsState()
     val transfer by runtime.modelTransfer.collectAsState()
     val runs by runtime.runs.collectAsState()
-    val selfTest by runtime.selfTest.collectAsState()
     val busy by runtime.busy.collectAsState()
     val note by runtime.note.collectAsState()
     val listening by runtime.listening.collectAsState()
@@ -144,7 +143,6 @@ fun SkyfallScreen() {
                 accessOn = accessOn,
                 status = status,
                 transfer = transfer,
-                useGpu = runtime.prefs.useGpu,
                 vision = VisionDraft(
                     provider = runtime.prefs.vlmProvider,
                     apiKey = runtime.prefs.vlmApiKey,
@@ -154,11 +152,9 @@ fun SkyfallScreen() {
                 update = updateDraft(updateState, updater.installedLabel()),
                 busy = busy,
                 runs = runs,
-                selfTest = selfTest,
                 note = note,
                 onBack = { place = PLACE_CHAT },
                 onAccess = { runtime.openAccessibilitySettings() },
-                onGpu = { runtime.setGpu(it) },
                 onDownload = { runtime.downloadModel() },
                 onImport = { importModel.launch(arrayOf("*/*")) },
                 onVision = { draft ->
@@ -169,9 +165,6 @@ fun SkyfallScreen() {
                 },
                 onCheckUpdate = { updater.checkFromButton() },
                 onStartUpdate = { updater.startUpdate() },
-                onRun = { runtime.runUtterance(it.utterance, it.id) },
-                onRunAll = { runtime.runBenchmark() },
-                onSelfTest = { runtime.runSelfTest() },
                 onExport = { runtime.exportLog() },
             )
             else -> ChatScreen(
