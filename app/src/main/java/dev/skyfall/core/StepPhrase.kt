@@ -92,6 +92,9 @@ object PillChrome {
         else -> "raw"
     }
 
+    /** Idle with nothing heard: the pill shrinks to its dot. It grows back the moment there is something to show. */
+    fun compact(title: String, transcript: String): Boolean = chipKey(title) == "ready" && transcript.isEmpty()
+
     fun showSubtitle(title: String, subtitle: String, listenHint: String): Boolean {
         if (subtitle.isBlank()) return false
         if (title == "Idle" && (subtitle == "CPU" || subtitle == "GPU")) return false

@@ -70,6 +70,14 @@ class PresentationTest {
         assertEquals(Paths.FAST, "fast-path")
     }
 
+    @Test
+    fun theIdlePillIsOnlyADot() {
+        assertTrue(PillChrome.compact("Idle", ""))
+        assertFalse("words that were just heard are still shown", PillChrome.compact("Idle", "open clock"))
+        assertFalse(PillChrome.compact("Listening", ""))
+        assertFalse(PillChrome.compact(SkyfallAgent.CONFIRM, ""))
+    }
+
     private fun step(
         tool: String,
         args: Map<String, String>,

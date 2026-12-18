@@ -272,6 +272,10 @@ object OverlayPill {
         val colors = colors(service)
         val hint = service.getString(R.string.listen_hint)
         titleView?.text = chipLabel(service, state.title)
+        // With nothing to say the pill is a dot and a close mark, so it does not sit on the app's toolbar.
+        val compact = PillChrome.compact(state.title, state.transcript)
+        titleView?.visibility = if (compact) View.GONE else View.VISIBLE
+        stopButton?.visibility = if (compact) View.GONE else View.VISIBLE
         val countdown = state.countdownSec
         val subtitle = if (countdown == null) state.subtitle else "${state.subtitle}  ·  ${countdown}s"
         val showStatus = PillChrome.showSubtitle(state.title, subtitle, hint)
