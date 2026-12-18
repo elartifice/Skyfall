@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -119,6 +120,8 @@ class SkyfallRuntime(context: Context) {
     private var micRequested = false
     private var pendingCommand = false
     private var pendingReturn = false
+    /** False once Android has refused to start the microphone service without our activity on screen. */
+    private var quietMic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
     private var voiceCommand = false
     private var armActivity: Activity? = null
     private var pillDismissed = false
@@ -251,7 +254,14 @@ class SkyfallRuntime(context: Context) {
         voice.startDictation()
     }
 
-    /** Accessibility button, shortcut, or a tap on the status pill. */
+    /**
+     * Accessibility button, shortcut, or a tap on the status pill.
+     *
+     * The microphone service is started straight from here first. Only when
+     * Android refuses that does Skyfall's own activity come to the front to
+     * start it, which is the flash of the whole screen. One refusal is
+     * remembered, so the wasted attempt happens once per process.
+     */
     fun startCommandVoice() {
         if (_busy.value || voice.active || pendingCommand) return
         if (!micGranted()) {
@@ -261,19 +271,18 @@ class SkyfallRuntime(context: Context) {
             if (!resumed) launchSelf()
             return
         }
-        if (!micHeld && !resumed) {
-            pendingCommand = true
+        if (micHeld) {
+            voice.startCommand()
+            return
+        }
+        pendingCommand = true
+        if (!resumed && !quietMic) {
             pendingReturn = true
             launchSelf()
             return
         }
-        if (!micHeld && !holdMic()) {
-            pendingCommand = true
-            pendingReturn = !resumed
-            launchSelf()
-            return
-        }
-        voice.startCommand()
+        pendingReturn = false
+        if (!holdMic()) onMicServiceFailed()
     }
 
     fun onActivityResume(activity: Activity) {
@@ -287,11 +296,29 @@ class SkyfallRuntime(context: Context) {
         holdMic()
     }
 
-    /** ListeningService calls this after startForeground, while the activity is still visible. */
+    /** ListeningService calls this once startForeground has succeeded and the microphone is ours. */
     fun onMicServiceReady() {
         micHeld = true
         micRequested = true
         if (pendingCommand) finishArm()
+    }
+
+    /** ListeningService calls this when Android would not let it take the microphone. */
+    fun onMicServiceFailed() {
+        micHeld = false
+        micRequested = false
+        if (!pendingCommand) return
+        if (!resumed && quietMic) {
+            Log.w(TAG, "microphone service refused in the background; going through the activity")
+            quietMic = false
+            pendingReturn = true
+            launchSelf()
+            return
+        }
+        pendingCommand = false
+        pendingReturn = false
+        _note.value = app.getString(R.string.mic_then_pill)
+        showIdle()
     }
 
     fun onActivityPause() {
@@ -498,6 +525,7 @@ class SkyfallRuntime(context: Context) {
             true
         } catch (error: Throwable) {
             Log.w(TAG, "could not start microphone service", error)
+            micRequested = false
             false
         }
     }
@@ -510,6 +538,7 @@ class SkyfallRuntime(context: Context) {
             pendingReturn = false
             armActivity?.moveTaskToBack(true)
         }
+        armActivity = null
     }
 
     private fun releaseMic() {

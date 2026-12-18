@@ -10,16 +10,19 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import dev.skyfall.R
 import dev.skyfall.SkyfallApp
 
 /**
  * Android 14+ only grants the microphone to a background app while a
- * microphone foreground service is running, and that service can be started
- * only while an activity of ours is visible (the accessibility service is not
- * one of the while-in-use exemptions). Callers start this from the resumed
- * activity, then keep it up for the listening session.
+ * microphone foreground service is running. Whether that service may start
+ * with no activity of ours on screen is Android's decision at the moment of
+ * [startForeground], so this service reports the answer both ways and the
+ * runtime brings the activity forward only after a refusal.
+ *
+ * It is started with startService, not startForegroundService. The second
+ * form turns a refused [startForeground] into a crash of the whole process,
+ * and that process is also the accessibility service.
  *
  * This service does not open an AudioRecord. SpeechRecognizer is the only
  * capture; holding a second recorder here would starve it.
@@ -33,15 +36,16 @@ class ListeningService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        return try {
+        try {
             startInForeground()
             SkyfallApp.from(this).runtime.onMicServiceReady()
-            START_STICKY
         } catch (error: Throwable) {
-            Log.e(TAG, "microphone foreground service rejected", error)
+            Log.w(TAG, "microphone foreground service refused", error)
             stopSelf()
-            START_NOT_STICKY
+            SkyfallApp.from(this).runtime.onMicServiceFailed()
         }
+        // A listening session does not outlive the process, so there is nothing to restart.
+        return START_NOT_STICKY
     }
 
     private fun startInForeground() {
@@ -75,8 +79,7 @@ class ListeningService : Service() {
         private const val NOTIFICATION_ID = 42
 
         fun start(context: Context) {
-            val intent = Intent(context, ListeningService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            context.startService(Intent(context, ListeningService::class.java))
         }
 
         fun stop(context: Context) {
