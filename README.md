@@ -1,6 +1,6 @@
 # Skyfall
 
-Skydive, but open source, and for your phone. Experiment #1 asks a narrow question: can a small Kotlin app on a Pixel 8 Pro run five real voice commands by trying a deterministic accessibility fast path first, then on-device Gemma 4 E2B, then an optional vision model?
+Skydive, but open source, and for your phone. Experiment #1 asks a narrow question: can a small Kotlin app on a Pixel 8 Pro run real multi-step voice commands by settling each step on the accessibility tree with no model, asking an on-device model only to pick an element when that fails, and reaching for an optional vision model only for pixels?
 
 The pass/kill bar is in [SPEC.md](SPEC.md).
 
@@ -8,21 +8,36 @@ The pass/kill bar is in [SPEC.md](SPEC.md).
 
 ```
 utterance
-  -> split on "and then" / "then" / "and tap|open|scroll|..."
-  -> each clause
-       obvious?  fast-path   tap / scroll / type / back / openApp
-       pixels?    vlm-fallback   only if you saved an API key
-       else       gemma-4-e2b    one tool call, thinking off
-write action (type, or a tap labeled Send / Delete / Pay / Confirm / Submit)
-  -> 5 second countdown on the status pill
-  -> Cancel does nothing
+  -> CommandParser      what the words mean, as ordered steps        (no screen, no model)
+  -> for each step:
+       observe          the foreground app's accessibility tree
+       Resolver         which element, field or app that step means  (no model)
+       not there yet?   the last action is still landing: look again, for up to ~4 s
+       still nothing?   the model picks from a numbered list         (one short line)
+       hold             a tap on Send / Post / Pay / Delete waits 5 s on the pill
+       act, then wait for the screen to change
 ```
 
-Tool arguments stay at one or two: `tap(nodeId)`, `scroll(direction)`, `type(nodeId, text)`, `back()`, `openApp(name)`, `answer(text)`.
+A step that fails ends the command. Nothing later in the sentence runs on a screen it was not meant for.
 
-`AgentModelBackend` is the seam for another runtime (Hexagon, Tensor G5). The fast path, safeguard, and benchmark do not know about LiteRT.
+**The deterministic path does the work.** "Open stopwatch" inside Clock is a tab, "open Marc's chat" is a row, "type how are you" goes to the focused field, "send" is the control whose resource name is `send`, and "write a post on X saying hello" is three steps that stop with the text in the editor. None of these reaches a model. The only per-app knowledge is the `Control` enum in [`CommandParser.kt`](app/src/main/java/dev/skyfall/core/CommandParser.kt): a handful of resource names and labels for Send and Compose.
 
-The model is not in the APK. CPU is the default: Mali-G715 on Tensor G3 has corrupted digits and punctuation in LiteRT-LM JSON. Thinking is off. Context is capped at 2048 tokens so the 2.5 GB weights fit a 12 GB phone.
+**The model is a selector, not an author.** It is shown the screen as numbered lines and answers with one of `tap <id>`, `type <id> "<text>"`, `scroll up|down`, `back`, `open "<app>"`, `read <id>…`, `done`. Where the runtime supports it the reply is constrained to that grammar and to the ids on screen. Every reply is checked before anything happens: the id must exist, a typed text must be words the user said, and a question is answered with `read`, which quotes the screen instead of writing prose. An answer whose numbers or quoted words are not on the screen is dropped and the screen is read out instead.
+
+```
+app: WhatsApp · keyboard up
+[1] button "Navigate up"
+[2] item "Marc" — online
+…
+[13] field "how are you" {focused}
+[14] button "Attach"
+[15] button "Send"
+goal: send it
+```
+
+**Two seams.** [`TextModel`](app/src/main/java/dev/skyfall/core/Models.kt) is the runtime: a prompt (and optionally one image) in, text out. LiteRT-LM implements it; llama.cpp or an NPU runtime would implement the same three members. [`ModelFormat`](app/src/main/java/dev/skyfall/core/ModelFormat.kt) is what to say to a model and how to read its reply. `TreeSelectFormat` is the numbered list above. `PointActionFormat` reads a screenshot model's reply (reasoning, then a JSON action with a point on a 0 to 1000 grid) and snaps the point to the accessibility node under it, so the same executor and the same Send hold apply. No screenshot runtime ships yet.
+
+The model is not in the APK. CPU is the default: Mali-G715 on Tensor G3 has corrupted digits in LiteRT-LM output. Thinking is off, sampling is greedy, a reply is capped at 64 tokens, and context is capped at 2048 tokens so the 2.5 GB weights fit a 12 GB phone.
 
 ## Build
 
@@ -96,23 +111,44 @@ A file under 100 MB is treated as a truncated download. Reopen Skyfall. The mode
 
 ## Run the five commands
 
-Open **Settings**, then **Advanced**. Run all five, in order, with the phone unlocked:
+Open **Settings**, then **Advanced**. Run all five, in order, with the phone unlocked. Four of them are multi-step.
 
 | # | Utterance | Pass |
 | --- | --- | --- |
-| 1 | Open Settings and tap Network & internet | fast path, each step under 2s |
-| 2 | Scroll down and then scroll up | fast path, each step under 2s |
-| 3 | Open Clock and tap Alarm | fast path, each step under 2s |
-| 4 | Go back | fast path, under 2s |
-| 5 | What is on this screen? | non-empty answer from Gemma, or from the vision model if the tree is empty and a key is set |
+| 1 | Open Settings and tap Network & internet | two steps, no model, each under 2s |
+| 2 | Open the clock and go to world clock | opens Clock, taps the tab, no model, each under 2s |
+| 3 | Open Clock and open stopwatch and then go back | three steps, no model, each under 2s |
+| 4 | Write a post on X saying hello from Skyfall | opens X, starts a post, types the text, and stops. Nothing is posted |
+| 5 | What is on this screen? | an answer made only of text that is on the screen |
 
-The log line for each step is `path`, `ttft`, `total ms`, and pass/fail. Paths are `fast-path`, `gemma-4-e2b`, and `vlm-fallback`. **Copy JSON** writes `benchmark/last-run.json` under the app's external files dir and copies the same text.
+The log line for each step is `path`, `wait`, `ttft`, `total ms`, and pass/fail. Paths are `fast-path`, the model's name (`gemma-4-e2b` by default), and `vlm-fallback`. `wait` is the time spent waiting for the previous action to show up, and is not part of the step's 2 seconds. Command 4 needs X installed and signed in.
 
 Voice uses the platform `SpeechRecognizer` (no extra speech binary). The text field is there for the same commands without talking.
 
-### CPU vs GPU JSON self-test
+### Model benchmark
 
-In **Settings → Advanced**, run **JSON self-test** on CPU. Switch to GPU in **Settings** (the engine reloads) and run it again. Each of the five prompts must come back as valid tool JSON. If GPU fails validity or mangles digits, stay on CPU.
+**Settings → Advanced → Run model benchmark** sends ten goals over the seven saved screens in `app/src/main/assets/screens`, one at a time, straight to the loaded model and grades the one line it answers. Nothing on the phone is tapped, so the input is identical every time. Use it to compare:
+
+- **CPU and GPU.** Run it, switch to GPU in **Settings** (the engine reloads), run it again. A backend that corrupts digits shows up as ids that are not on the screen. If GPU is not clean, stay on CPU.
+- **Two models.** **Import from file** accepts any `.litertlm` file; its file name labels the results.
+
+A model meets the bar at 7 of 10 right, each within 3 seconds. The result line also carries prompt and reply token counts and tokens per second from the runtime. The ten screens are the files in [`app/src/main/assets/screens`](app/src/main/assets/screens). In the app, eight of those ten decisions are settled without a model; the benchmark measures the model alone.
+
+### When a command fails
+
+**Copy JSON** writes `benchmark/last-run.json` under the app's external files dir and copies the same text. For every step that failed it also writes the screen the step failed on, as `benchmark/run<N>-step<M>.tree`:
+
+```text
+package com.whatsapp
+app WhatsApp
+keyboard up
+
+FrameLayout
+  EditText #com.whatsapp:id/entry click edit focused "Message" [170,1650,860,1770]
+  ImageButton #com.whatsapp:id/voice_note_btn click desc="Voice message"
+```
+
+That file is a test fixture. Copy it into `app/src/main/assets/screens`, replace real names and messages, and add the command to [`ReplayTest`](app/src/test/java/dev/skyfall/ReplayTest.kt) with the action it should have produced. The `.tree` files hold what was on your screen and stay on the phone; only the JSON goes to the clipboard.
 
 ## Vision fallback
 
@@ -124,15 +160,17 @@ In **Settings**, pick Gemini or an OpenAI-compatible endpoint, paste a key, and 
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-Unit tests cover UI-tree compaction, fast-path routing (including the five commands, without calling a model), the tool-call JSON parser, the write-action detector, the benchmark judge, speech-recognizer error text, the status-pill position (so it stays off the back-gesture edges), and the release version check (versionCode comparison and GitHub release JSON). Loading Gemma and measuring the 2 second bar happens on the Pixel.
+`ReplayTest` runs the commands that failed on a Pixel through the whole agent against screen fixtures for Clock, the WhatsApp chat list, a WhatsApp chat, and X's home and compose screens, and asserts the action for each one, and that no model is asked. Other unit tests cover the command parser, name matching, UI-tree compaction, both model reply formats, the checks on a model's reply, the Send hold, the benchmark judges, the listening loop's error policy, speech-recognizer error text, the status-pill position, and the release version check.
+
+The fixtures are written by hand from each app's layout. They are not recordings, and an app update can move a label or a resource name. What the tests cannot show is in the phone's hands: real trees, model latency, and the 2 second bar.
 
 ## Accessibility button and continuous voice
 
-Tap the status pill, or the system accessibility button, to start listening from any app. Tap either one again to stop. The button keeps listening after each command until you say stop or para, tap Stop, or stay quiet for about 30 seconds. While you speak, the pill shows the recognizer's partial text under the state chip and grows with it, up to three lines and about 80% of the screen, still clear of the side edges. The final text stays for about two seconds while the command runs, then the pill shrinks back to the chip. The same text appears in the chat composer. Drag the pill to move it. × hides it until the accessibility button is pressed again. The service label is Skyfall. The pill sits below the status bar, clear of the left and right screen edges, and does not take key focus, so the back gesture still goes to the app behind it.
+Tap the status pill, or the system accessibility button, to start listening from any app. Tap either one again to stop. The button keeps listening after each command until you say stop or para, tap Stop, or stay quiet for about 30 seconds. While you speak, the pill shows the recognizer's partial text under the state chip and grows with it, up to three lines and about 80% of the screen, still clear of the side edges. The final text stays for about two seconds while the command runs. When there is nothing to show, the pill shrinks to a dot and a close mark, so it does not cover the app's toolbar. The same text appears in the chat composer. Drag the pill to move it. × hides it until the accessibility button is pressed again. The service label is Skyfall. The pill sits below the status bar, clear of the left and right screen edges, and does not take key focus, so the back gesture still goes to the app behind it.
 
-On a Pixel: Settings → Accessibility → Skyfall, and turn the shortcut on as **Accessibility button**. After this update, turn Skyfall off and on once so the service label is read. The button is the person-shaped icon at the bottom of the screen. The same shortcut screen can use **Hold volume keys** or the accessibility gesture instead. Allow the microphone when Skyfall asks. Android 14 and 15 only let a background app open the mic after a microphone foreground service is started while Skyfall itself is on screen, so the first listen from another app may bring Skyfall forward for a moment, start that service, and return. That service does not record audio itself. Speech uses the on-device recognizer when it returns words, and otherwise the default recognizer. Errors show on the pill in plain words.
+On a Pixel: Settings → Accessibility → Skyfall, and turn the shortcut on as **Accessibility button**. After this update, turn Skyfall off and on once so the service label is read. The button is the person-shaped icon at the bottom of the screen. The same shortcut screen can use **Hold volume keys** or the accessibility gesture instead. Allow the microphone when Skyfall asks. Android 14 and later only let a background app use the mic while a microphone foreground service is running. Skyfall starts that service straight from the accessibility service. If Android refuses, Skyfall comes forward for a moment, starts the service, and returns, and it does not try the direct way again until it restarts. That service does not record audio itself. Speech uses the on-device recognizer when it returns words, and otherwise the default recognizer. A recognizer error ends one listening session, not the conversation: Skyfall listens again after a short pause, and gives up after four errors in a row with no words in between. Errors show on the pill in plain words.
 
-"Open Bluetooth settings" (and the same shape for Wi-Fi, network, display, sound, battery, and location) opens that Settings screen directly. If a fast-path action fails, that step is handed to Gemma.
+"Open Bluetooth settings" (and the same shape for Wi-Fi, network, display, sound, battery, and location) opens that Settings screen directly. "Send" never goes to the model: with no send button on the screen it fails and says so.
 
 ## Updates
 
