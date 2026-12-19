@@ -72,10 +72,7 @@ data class ScreenFacts(
                 n.count { it.editable }, h.keyboard, h.treeLimited, h.protectedContent,
                 n.any { it.packageName != h.packageName || it.windowId != n.first().windowId },
                 if (area == ScreenArea.WHATSAPP) chatFacts(n) else null,
-                if (area == ScreenArea.CALENDAR) n.any {
-                    it.resourceId.contains("timepicker") || it.resourceId.contains("time_picker") ||
-                        it.resourceId.substringAfterLast('/') in setOf("hours", "minutes", "input_hour", "input_minute", "radial_picker", "toggle_mode")
-                } else null,
+                if (area == ScreenArea.CALENDAR) CalendarControls.looksLikePicker(n) else null,
                 if (area == ScreenArea.CALENDAR) CalendarControls.picker(n) != null else null,
                 if (area == ScreenArea.CALENDAR) CalendarControls.newEvent(n, CalendarControls.Field.START) != null else null,
             )

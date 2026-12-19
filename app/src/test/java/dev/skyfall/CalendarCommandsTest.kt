@@ -22,7 +22,6 @@ class CalendarCommandsTest {
             val step = phone.run(words)
             assertTrue(words, step.executed && step.forReview)
             assertEquals(words, LocalTime.parse(expected), phone.time)
-            assertEquals(1, phone.holds)
             assertTrue(step.detail.contains("OK"))
             assertTrue(phone.actions.none { it in setOf("button1", "button2", "save") })
         }
@@ -47,7 +46,6 @@ class CalendarCommandsTest {
         val phone = Phone(editor = true)
         assertTrue(phone.run("open the end time picker").executed)
         assertEquals(listOf("end_time"), phone.actions)
-        assertEquals(0, phone.holds)
         assertEquals(LocalTime.of(10, 0), phone.time)
     }
 
@@ -101,20 +99,19 @@ class CalendarCommandsTest {
     @Test fun rejectsAmbiguityCompoundRequestsAndSubmissionWithoutTouchingThePicker() = runBlocking {
         val phone = Phone()
         for (command in listOf(
-            "change the time to 3", "set the start time to 3:30", "change the time to 15:80",
+            "change the time to 3", "set the start time to 3:30", "change the time to 15:80", "10:45",
             "make it 4 PM then save", "set the time to 3 PM and invite Pat", "tap Save",
             "change the time to 3 PM or 4 PM", "do not change the time to 3 PM", "press OK", "confirm",
         )) assertFalse(command, phone.run(command).executed)
         assertTrue(phone.actions.isEmpty())
-        assertEquals(0, phone.holds)
     }
 
     @Test fun stopsWhenCancelledWhenTheWindowChangesOrWhenTheReadbackIsWrong() = runBlocking {
-        val cancelled = Phone().apply { allow = false }
+        val cancelled = Phone().apply { stop = true }
         assertEquals(Failure.CANCELLED, cancelled.run("change the time to 8 AM").failure)
         assertTrue(cancelled.actions.isEmpty())
 
-        val changed = Phone().apply { duringHold = { window++ } }
+        val changed = Phone().apply { beforeRun = { window++ } }
         assertEquals(Failure.SCREEN_CHANGED, changed.run("change the time to 8 AM").failure)
         assertTrue(changed.actions.isEmpty())
 
@@ -141,7 +138,6 @@ class CalendarCommandsTest {
             snap.copy(nodes = snap.nodes.filterNot { it.resourceId == "am_pm_spinner" }),
         )) assertFalse(CalendarCommands.run("change the time to 3 PM", invalid, phone, phone).single().executed)
         assertTrue(phone.actions.isEmpty())
-        assertEquals(0, phone.holds)
     }
 
     @Test fun onlyObservedScheduleControlsCanNavigateToTodayAndSearch() = runBlocking {
@@ -158,8 +154,7 @@ class CalendarCommandsTest {
         val actions = mutableListOf<String>()
         var time: LocalTime = LocalTime.of(9, 0)
         var window = 7
-        var holds = 0
-        var allow = true
+        var stop = false
         var analog = false
         var resetPeriod = false
         var twentyFourHour = false
@@ -170,11 +165,12 @@ class CalendarCommandsTest {
         var pendingHour: Int? = null
         var editorTitle = "New event"
         var pickerTitle = "Select time"
-        var duringHold: () -> Unit = {}
+        var beforeRun: () -> Unit = {}
 
         suspend fun run(words: String): StepLog {
             val snap = captureScreen()
             assertTrue(words, CalendarCommands.requested(words, snap))
+            beforeRun()
             return CalendarCommands.run(words, snap, this, this).single()
         }
 
@@ -263,12 +259,11 @@ class CalendarCommandsTest {
             return ExecResult(true, "ok")
         }
 
-        override fun stopped() = false
-        override suspend fun confirm(action: AgentAction): Boolean {
-            holds++
-            duringHold()
-            return allow
+        override fun stopped() = stop
+        override suspend fun confirm(action: AgentAction): Boolean = error("Picker edits must not request approval")
+        override fun overlay(title: String, subtitle: String, countdownSec: Int?) {
+            assertNull(countdownSec)
+            assertNotEquals("Countdown", title)
         }
-        override fun overlay(title: String, subtitle: String, countdownSec: Int?) = Unit
     }
 }

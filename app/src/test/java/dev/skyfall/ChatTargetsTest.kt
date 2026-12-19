@@ -14,6 +14,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTargetsTest {
+    @Test fun communityRowsVerifyByPositionOnlyAndNeverActAsMessageRecipients() {
+        val header = UiNode(1, "RelativeLayout", "", "", false, false, false, packageName = "com.whatsapp",
+            resourceId = "community_navigation_header", bounds = Bounds(0, 113, 1008, 401), windowId = 21)
+        val name = header.copy(id = 2, className = "TextView", text = "Local Walks",
+            resourceId = "community_navigation_communityName", bounds = Bounds(225, 239, 586, 310))
+        val nodes = listOf(header, name)
+        assertTrue(ChatTargets.openedPosition("Local Walks", nodes))
+        assertFalse(ChatTargets.opened("Local Walks", nodes))
+        assertFalse(ChatTargets.matchesThread("Local Walks", nodes))
+        assertFalse(ChatTargets.openedPosition("Other", nodes))
+        assertFalse(ChatTargets.openedPosition("Local Walks", nodes + name))
+        assertFalse(ChatTargets.openedPosition("Local Walks", listOf(header, name.copy(windowId = 22))))
+    }
+
     private val rows = listOf(
         item(1, "WhatsApp", 0, "title"),
         item(2, "Ask Meta AI or Search", 10, "my_search_bar"),

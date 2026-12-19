@@ -36,7 +36,7 @@ class EverydayJourneyTest {
     private val dentist = "Put Dentist on my calendar tomorrow from 9 to 9:30 AM. Let me review it first."
 
     @Test
-    fun requestsOneNewCalendarEventEditor() = withCalendarMonitor { runtime, launches ->
+    fun requestsOneNewCalendarEventEditor() = withHomeLaunchMonitor { runtime, launches ->
         runtime.localCommand("Create a new calendar event", "openApp")
         val editor = launches.single()
         assertEquals(Intent.ACTION_INSERT, editor.action)
@@ -44,12 +44,12 @@ class EverydayJourneyTest {
     }
 
     @Test
-    fun preparesOneDentistDraftForReviewFromHome() = withCalendarMonitor { runtime, launches ->
+    fun preparesOneDentistDraftForReviewFromHome() = withHomeLaunchMonitor { runtime, launches ->
         checkDentistDraft(runtime, launches, dentist, "Dentist")
     }
 
     @Test
-    fun acceptsOfflineSpeechMinutesInTheCalendarDraft() = withCalendarMonitor { runtime, launches ->
+    fun acceptsOfflineSpeechMinutesInTheCalendarDraft() = withHomeLaunchMonitor { runtime, launches ->
         val transcript = "put dentist on my calendar tomorrow from 9 to 9 30 a.m. let me review it first"
         checkDentistDraft(runtime, launches, transcript, "dentist")
     }
@@ -57,9 +57,9 @@ class EverydayJourneyTest {
     private fun checkDentistDraft(runtime: SkyfallRuntime, launches: List<Intent>, words: String, title: String) {
         val zone = ZoneId.systemDefault()
         val tomorrow = LocalDate.now(zone).plusDays(1)
-        val started = SystemClock.elapsedRealtime()
-        runtime.localCommand(words, "openApp")
-        assertTrue("The review window ended early", SystemClock.elapsedRealtime() - started >= WriteActionSafeguard.HOLD_MS)
+        val step = runtime.localCommand(words, "openApp").single()
+        assertTrue("An unsaved draft should open immediately", step.totalMs < WriteActionSafeguard.HOLD_MS)
+        assertTrue("Leave the draft for review in Calendar", step.forReview)
 
         val editor = launches.single()
         assertEquals(Intent.ACTION_INSERT, editor.action)
@@ -77,22 +77,23 @@ class EverydayJourneyTest {
     }
 
     @Test
-    fun cancellingDentistPreviewNeverOpensCalendar() = withCalendarMonitor { runtime, launches ->
+    fun cancellingAnExternalMapsSearchDoesNotLaunchMaps() = withHomeLaunchMonitor { runtime, launches ->
+        val search = "Find the Eiffel Tower in Paris on Maps"
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val prior = runtime.runs.value.firstOrNull()
-        instrumentation.runOnMainSync { runtime.runUtterance(dentist) }
+        instrumentation.runOnMainSync { runtime.runUtterance(search) }
         val result = runBlocking {
             withTimeout(10_000) {
                 val preview = runtime.overlay.first { it.visible && it.busy && it.countdownSec != null }
-                assertTrue("The preview should identify the event", preview.subtitle.contains("Dentist"))
-                assertTrue("Calendar opened before approval", launches.isEmpty())
+                assertTrue("The preview should identify the search", preview.subtitle.contains("Eiffel Tower"))
+                assertTrue("Maps opened during the countdown", launches.isEmpty())
                 instrumentation.runOnMainSync { runtime.requestStop() }
                 runtime.runs.first { it.isNotEmpty() && it.first() !== prior }.first()
             }
         }
-        check(result.utterance == dentist) { "Unexpected command" }
+        check(result.utterance == search) { "Unexpected command" }
         val step = result.steps.single()
-        assertTrue("The cancelled draft must not execute", !step.executed)
+        assertTrue("A cancelled search must stay on the device", !step.executed)
         assertEquals("cancelled", step.detail)
         assertTrue("Cancellation opened an activity", launches.isEmpty())
     }
@@ -121,7 +122,7 @@ class EverydayJourneyTest {
         }
     }
 
-    private fun withCalendarMonitor(
+    private fun withHomeLaunchMonitor(
         test: (SkyfallRuntime, List<Intent>) -> Unit,
     ) = withSkyfallService(emulatorOnly = true) { runtime, device ->
         device.pressHome()
@@ -259,9 +260,8 @@ class EverydayJourneyTest {
                 assertTrue("No destination input", device.wait(Until.hasObject(search), 6_000))
                 val current = device.findObject(search).text
                 assertTrue("Don't overwrite a destination", current.isNullOrBlank() || current == "Choose destination")
-                val started = SystemClock.elapsedRealtime()
-                runtime.localCommand("Type $query", "type")
-                assertTrue(SystemClock.elapsedRealtime() - started >= WriteActionSafeguard.HOLD_MS)
+                val step = runtime.localCommand("Type $query", "type").single()
+                assertTrue("Typing in a field should be immediate", step.totalMs < WriteActionSafeguard.HOLD_MS)
                 assertEquals(query, device.findObject(search).text)
                 val result = By.pkg(maps)
                     .hasDescendant(By.text("Eiffel Tower"), 2)

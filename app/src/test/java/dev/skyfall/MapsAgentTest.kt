@@ -69,11 +69,9 @@ class MapsAgentTest {
         assertTrue(step.forReview)
         assertEquals(StepCopy.Answer(step.detail), StepPhrase.of(step))
         assertEquals(Paths.FAST, step.path)
-        val preview = phone.previews.single()
-        assertEquals(5, preview.first)
-        assertTrue(preview.second.contains("Dentist"))
+        assertTrue(phone.previews.isEmpty())
         val proposal = phone.events.first().second as AgentAction.ComposeEvent
-        assertEquals(listOf("confirm" to proposal, "execute" to proposal), phone.events)
+        assertEquals(listOf("execute" to proposal), phone.events)
         assertEquals("Dentist", proposal.event.title)
         assertEquals(30 * 60_000L, proposal.event.endMillis - proposal.event.startMillis)
 
@@ -85,12 +83,11 @@ class MapsAgentTest {
         }
     }
 
-    @Test fun cancellingCalendarReviewNeverDispatchesOrRetries() = runBlocking {
+    @Test fun localCalendarEditorIsImmediateAndOpensOnce() = runBlocking {
         val phone = Phone(allow = false)
         val step = phone.agent.run(dentist).single()
-        assertFalse(step.executed)
-        assertEquals("cancelled", step.detail)
-        assertEquals("confirm", phone.events.single().first)
+        assertTrue(step.executed && step.forReview)
+        assertEquals("execute", phone.events.single().first)
         assertTrue(phone.events.single().second is AgentAction.ComposeEvent)
     }
 
@@ -102,8 +99,7 @@ class MapsAgentTest {
         }
         val changed = Phone(switchApp = true)
         assertFalse(changed.agent.run(dentist).single().executed)
-        assertEquals("confirm", changed.events.single().first)
-        assertTrue(changed.events.single().second is AgentAction.ComposeEvent)
+        assertTrue(changed.events.isEmpty())
     }
 
     @Test fun declinesEntireCalendarRequestBeforeAnyOtherAction() = runBlocking {
@@ -145,7 +141,11 @@ class MapsAgentTest {
         val events = mutableListOf<Pair<String, AgentAction?>>()
         val previews = mutableListOf<Pair<Int, String>>()
 
-        override fun captureScreen() = ScreenSnap(captureTree(), ScreenHeader(packageName = pkg, manual = manual))
+        private var captures = 0
+        override fun captureScreen(): ScreenSnap {
+            if (switchApp && captures++ > 0) pkg = "com.android.settings"
+            return ScreenSnap(captureTree(), ScreenHeader(packageName = pkg, manual = manual))
+        }
         override fun captureTree() = (if (manual) listOf("Allow") else listOf("Maps", "Start")).mapIndexed { i, label ->
             UiNode(i + 1, "Button", label, "", true, false, false, packageName = pkg, role = "button")
         }

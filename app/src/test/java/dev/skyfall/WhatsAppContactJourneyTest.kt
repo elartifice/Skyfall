@@ -130,14 +130,14 @@ class WhatsAppContactJourneyTest {
         for (privateText in listOf("Marc", "Mark", "Ana", "Lopez", "López")) assertFalse(exported.contains(privateText))
     }
 
-    @Test fun confirmsTheResolvedNameBeforeOpeningItsProfileFromHome() = runBlocking {
+    @Test fun opensARevalidatedProfileFromHomeWithoutACountdown() = runBlocking {
         val phone = Phone()
         val step = phone.run(open).single()
         assertTrue(step.executed && step.pass)
         assertEquals("openApp", step.tool)
         assertEquals(spoken.lowercase(), phone.lookups.single().lowercase())
-        assertEquals(listOf(correction), phone.holds)
-        assertTrue(phone.previews.single().contains(saved.name))
+        assertTrue(phone.holds.isEmpty())
+        assertTrue(phone.previews.isEmpty())
         assertEquals(listOf(saved), phone.profiles)
         assertEquals(saved.name, phone.thread)
         assertTrue(phone.actions.isEmpty())
@@ -149,13 +149,13 @@ class WhatsAppContactJourneyTest {
         val steps = phone.run(message)
         assertEquals(listOf(saved), phone.profiles)
         assertEquals(listOf(correction, AgentAction.Tap(2), search, AgentAction.Tap(20), write), phone.actions)
-        assertEquals(listOf(correction, search, write), phone.holds)
+        assertTrue(phone.holds.isEmpty())
         assertEquals(saved.name, phone.query)
         assertEquals(saved.name, phone.thread)
         assertEquals(body, phone.draft)
         assertTrue(steps.all { it.executed })
         assertTrue(steps.last().forReview)
-        assertTrue(phone.previews.last().contains(saved.name))
+        assertTrue(phone.previews.isEmpty())
     }
 
     @Test fun profileLandingOnChatsOpensTheVisiblePersonBesideAnIdleAiPrompt() = runBlocking {
@@ -163,7 +163,7 @@ class WhatsAppContactJourneyTest {
         val steps = phone.run(open)
         assertTrue(steps.all { it.executed })
         assertEquals(listOf(saved), phone.profiles)
-        assertEquals(listOf(correction), phone.holds)
+        assertTrue(phone.holds.isEmpty())
         assertEquals(listOf(AgentAction.Tap(10)), phone.actions)
         assertEquals(saved.name, phone.thread)
         assertEquals("", phone.query)
@@ -181,12 +181,12 @@ class WhatsAppContactJourneyTest {
             assertEquals(saved.name, phone.thread)
             if (profileOnChats) {
                 assertEquals(navigation, phone.actions)
-                assertEquals(listOf(correction, search), phone.holds)
+                assertTrue(phone.holds.isEmpty())
                 assertEquals("", phone.draft)
                 assertFalse(steps.last().forReview)
             } else {
                 assertEquals(listOf(correction) + navigation + write, phone.actions)
-                assertEquals(listOf(correction, search, write), phone.holds)
+                assertTrue(phone.holds.isEmpty())
                 assertEquals(body, phone.draft)
                 assertTrue(steps.last().forReview)
             }
@@ -201,7 +201,7 @@ class WhatsAppContactJourneyTest {
             assertFalse(last.executed)
             assertEquals(Failure.WHATSAPP_SEARCH_UNAVAILABLE, last.failure)
             assertEquals(if (wrongScreen) listOf(newChat) else listOf(newChat, AgentAction.Tap(2)), phone.actions)
-            assertEquals(listOf(correction), phone.holds)
+            assertTrue(phone.holds.isEmpty())
             assertNull(phone.thread)
             assertEquals("", phone.query)
             assertEquals("", phone.draft)
@@ -219,7 +219,7 @@ class WhatsAppContactJourneyTest {
         val changed = Phone(profileOnChats = true, inlinePrompt = true).apply { arrivalTitle = "Other person" }
         assertEquals(Failure.WHATSAPP_THREAD_UNVERIFIED, changed.run(message).last().failure)
         assertEquals(searched + AgentAction.Tap(20), changed.actions)
-        assertEquals(listOf(correction, search), changed.holds)
+        assertTrue(changed.holds.isEmpty())
         assertEquals("", changed.draft)
     }
 
@@ -264,24 +264,19 @@ class WhatsAppContactJourneyTest {
         }
     }
 
-    @Test fun cancellationAndStaleIdentityStopAtEachConfirmation() = runBlocking {
-        for (hold in listOf(correction, search, write)) {
-            for (cancel in listOf(true, false)) {
-                val phone = Phone(profile = hold != search)
-                phone.onConfirm = { action ->
-                    if (action == hold && !cancel) phone.current = false
-                    action != hold || !cancel
-                }
-                val last = phone.run(message).last()
-                assertFalse(last.executed)
-                if (cancel) assertEquals("cancelled", last.detail)
-                assertEquals(hold, phone.holds.last())
-                if (hold == correction) assertTrue(phone.profiles.isEmpty())
-                if (hold == search) assertEquals(listOf(correction, AgentAction.Tap(2)), phone.actions)
-                else assertTrue(phone.actions.isEmpty())
-                assertEquals("", phone.draft)
-            }
+    @Test fun staleIdentityStopsBeforeSearchOrDraftEvenWithNoTimer() = runBlocking {
+        for (profile in listOf(true, false)) {
+            val phone = Phone(profile = profile)
+            phone.onProfile = { phone.current = false }
+            val last = phone.run(message).last()
+            assertFalse(last.executed)
+            assertTrue(phone.holds.isEmpty())
+            assertTrue(phone.actions.none { it is AgentAction.Type })
+            assertEquals("", phone.draft)
         }
+        val stale = Phone().apply { current = false }
+        assertFalse(stale.run(open).single().executed)
+        assertTrue(stale.profiles.isEmpty())
     }
 
     @Test fun aDifferentHeaderAfterProfileOrRowNavigationBlocksTyping() = runBlocking {
@@ -289,22 +284,19 @@ class WhatsAppContactJourneyTest {
             val phone = Phone(profile = profile, visible = listOf(saved.name))
             phone.arrivalTitle = "${saved.name} Díaz"
             assertFalse(phone.run(message).last().executed)
-            assertEquals(listOf(correction), phone.holds)
+            assertTrue(phone.holds.isEmpty())
             assertTrue(phone.actions.none { it is AgentAction.Type })
         }
     }
 
-    @Test fun anExistingDraftOrAThreadSwitchDuringTheWriteHoldCannotBeOverwritten() = runBlocking {
+    @Test fun anExistingDraftOrAThreadSwitchBeforeDispatchCannotBeOverwritten() = runBlocking {
         val occupied = Phone().apply { draft = "My note" }
         assertFalse(occupied.run(message).last().executed)
         assertEquals("My note", occupied.draft)
         assertTrue(occupied.actions.isEmpty())
 
         val switched = Phone()
-        switched.onConfirm = { action ->
-            if (action == write) switched.thread = "Another person"
-            true
-        }
+        switched.beforeDispatch = { switched.thread = "Another person" }
         assertFalse(switched.run(message).last().executed)
         assertTrue(switched.actions.isEmpty())
     }
@@ -330,7 +322,7 @@ class WhatsAppContactJourneyTest {
         val actions = mutableListOf<AgentAction>()
         val holds = mutableListOf<AgentAction>()
         val previews = mutableListOf<String>()
-        var onConfirm: (AgentAction) -> Boolean = { true }
+        var onProfile: () -> Unit = {}
         var beforeDispatch: () -> Unit = {}
         var kind = CommandKind.OTHER
         var requestedPosition: Int? = null
@@ -367,6 +359,7 @@ class WhatsAppContactJourneyTest {
 
         override suspend fun openProfile(person: Person): Boolean {
             profiles += person
+            onProfile()
             assertEquals(saved, person)
             if (profile) {
                 launched = true
@@ -452,7 +445,7 @@ class WhatsAppContactJourneyTest {
         }
         override suspend fun confirm(action: AgentAction): Boolean {
             holds += action
-            return onConfirm(action)
+            return true
         }
 
         override val ready = false

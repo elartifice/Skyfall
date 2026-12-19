@@ -2,6 +2,16 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
+## Real phone checks on 0.1.24
+
+Tap the floating status pill to start continuous commands. The microphone inside the text field only dictates text. A second tap or “Stop listening” ends continuous listening.
+
+- From WhatsApp Chats, “Open the second chat” counts conversations in visible order. A community row opens its own page and cannot authorize typing. Check the actual title. Try a name with one surname, then both. Navigation, search within WhatsApp and drafting should be immediate.
+- Say “Tell Alex Rivera on WhatsApp Remember to check the train times.” A visible empty composer may expose its placeholder as text. Try the same command with an actual unsent draft reading “Message”. It must stay unchanged.
+- Start a new X post and dictate a line. Opening the composer and drafting should be immediate. Test the final send countdown on a local test surface. Cancel by voice or button and verify the entire draft remains.
+- Calendar opens a draft for review. Select a time in the editor and try “Change the time to 10:45” in the 24-hour Material picker. Verify the values before pressing OK or Save manually.
+- External submissions, reactions and direct queries sent to Maps retain their cancellation window. The sections below document earlier versions and their older timer behavior.
+
 ## Diagnosing a phone test on 0.1.23
 
 1. If you want one rolling report, open **Settings → Test report → Choose file for 24 hours**. Save the new file in a private folder on Drive or in local storage. Check the saved count after a command. Only the chosen provider handles sync. Anyone with access to the file can see app categories, timing and outcomes. **Stop updating file** ends the session and leaves the file in place. Delete it from the provider when finished.

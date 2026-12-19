@@ -13,7 +13,11 @@ object WriteActionSafeguard {
     private fun labels(node: UiNode) = listOf(node.text, node.contentDescription, node.resourceId.replace('_', ' '))
     fun isSubmission(node: UiNode) = labels(node).any { postButton.matches(it.trim()) || submission.containsMatchIn(it) }
     fun isPayment(node: UiNode) = labels(node).any { payment.containsMatchIn(it) }
-    fun requiresConfirm(action: AgentAction, nodes: List<UiNode>): Boolean = when (action) {
+    /** Local preparation skips the timer but still needs an explicit command and fresh context. */
+    fun requiresConfirm(action: AgentAction, nodes: List<UiNode>): Boolean =
+        action !is AgentAction.Type && action !is AgentAction.ComposeEvent && requiresExplicitRequest(action, nodes)
+
+    fun requiresExplicitRequest(action: AgentAction, nodes: List<UiNode>): Boolean = when (action) {
         is AgentAction.Type, is AgentAction.SearchMaps, is AgentAction.ComposeEvent -> true
         is AgentAction.Tap -> nodes.firstOrNull { it.id == action.nodeId }?.let { node ->
             labels(node).any { postButton.matches(it.trim()) || destructive.containsMatchIn(it) }

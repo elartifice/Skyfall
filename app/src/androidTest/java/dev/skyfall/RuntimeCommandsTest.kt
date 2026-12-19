@@ -25,34 +25,37 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class RuntimeCommandsTest {
     @Test
-    fun typeAndSendHaveIndependentCancelWindows() = withMessageTarget { target ->
-        val start = SystemClock.elapsedRealtime()
+    fun typingCreatesAnUnsentDraftWithoutCountdown() = withMessageTarget { target ->
+        val draft = "Running ten minutes late"
+        target.run("type $draft")
+        val step = target.finish().single()
+        assertEquals("type", step.tool)
+        assertTrue(step.executed && step.totalMs < WriteActionSafeguard.HOLD_MS)
+        target.onScreen {
+            assertEquals(draft, it.field.text.toString())
+            assertTrue(it.result.text.isEmpty())
+        }
+    }
+
+    @Test
+    fun typingIsImmediateAndOnlySendCountsDown() = withMessageTarget { target ->
         target.run("type how are you doing and send a message")
-        val typePreview = target.awaitHold()
-        assertTrue(typePreview.contains("how are you doing"))
+        target.awaitSendCountdown()
         val countdown = target.runtime.overlay.value
         assertEquals("Countdown", countdown.title)
         assertEquals("fast", countdown.route)
         assertFalse(countdown.voiceCancel)
         assertFalse(countdown.listening)
         target.onScreen {
-            assertTrue(it.field.text.isEmpty())
-            assertTrue(it.result.text.isEmpty())
-        }
-
-        val sendPreview = target.awaitHold(previous = typePreview)
-        assertTrue(sendPreview.contains("send", ignoreCase = true))
-        assertFalse(sendPreview.contains("tap("))
-        assertTrue(SystemClock.elapsedRealtime() - start >= WriteActionSafeguard.HOLD_MS)
-        target.onScreen {
             assertEquals("how are you doing", it.field.text.toString())
             assertTrue(it.result.text.isEmpty())
         }
 
         val steps = target.finish()
-        assertTrue(SystemClock.elapsedRealtime() - start >= WriteActionSafeguard.HOLD_MS * 2)
         assertEquals(listOf("type", "tap"), steps.map { it.tool })
         assertTrue(steps.all { it.path == Paths.FAST && it.executed })
+        assertTrue(steps.first().totalMs < WriteActionSafeguard.HOLD_MS)
+        assertTrue(steps.last().totalMs >= WriteActionSafeguard.HOLD_MS)
         target.onScreen {
             assertEquals("sent", it.result.text.toString())
             assertTrue(target.runtime.overlay.value.title.startsWith(it.getString(R.string.step_done)))
@@ -63,10 +66,7 @@ class RuntimeCommandsTest {
     fun cancelAtSendPreservesDraftAndLeavesOutboxEmpty() = withMessageTarget { target ->
         val draft = "Running ten minutes late"
         target.run("type $draft and send a message")
-        val typePreview = target.awaitHold()
-        assertTrue(typePreview.contains(draft))
-        val sendPreview = target.awaitHold(previous = typePreview)
-        assertTrue(sendPreview.contains("send", ignoreCase = true))
+        target.awaitSendCountdown()
         target.onScreen {
             assertEquals(draft, it.field.text.toString())
             assertTrue(it.result.text.isEmpty())
@@ -90,15 +90,17 @@ class RuntimeCommandsTest {
     }
 
     @Test
-    fun accessibilityShortcutCancelsPendingWrite() = withMessageTarget { target ->
-        target.run("type do not insert this")
-        target.awaitHold()
+    fun accessibilityShortcutCancelsPendingSend() = withMessageTarget { target ->
+        val draft = "Keep this draft"
+        target.setDraft(draft)
+        target.run("send message")
+        target.awaitSendCountdown()
         target.onScreen { target.runtime.onAccessibilityButton() }
         val step = target.finish().single()
         assertFalse(step.executed)
         assertEquals("cancelled", step.detail)
         target.onScreen {
-            assertTrue(it.field.text.isEmpty())
+            assertEquals(draft, it.field.text.toString())
             assertTrue(it.result.text.isEmpty())
         }
     }
@@ -108,7 +110,7 @@ class RuntimeCommandsTest {
         val prefix = "A deliberately long draft that has the same first sixty characters in both versions. "
         target.setDraft(prefix + "Original")
         target.run("send message")
-        target.awaitHold()
+        target.awaitSendCountdown()
         target.setDraft(prefix + "Edited")
         val step = target.finish().single()
         assertEquals(Paths.FAST, step.path)
@@ -180,18 +182,17 @@ internal class MessageTarget(
         }
     }
 
-    fun awaitHold(previous: String? = null): String {
-        var preview = ""
-        val label = if (previous == null) "first cancel window" else "send cancel window"
-        await(label, 14_000) {
+    fun awaitSendCountdown() {
+        await("send cancel window", 14_000) {
             if (!runtime.busy.value && runtime.runs.value.firstOrNull()?.utterance == command) {
-                error("Command finished before $label. ${diagnostics()}")
+                error("Command finished before Send. ${diagnostics()}")
             }
             val state = runtime.overlay.value
-            preview = state.subtitle
-            state.visible && state.busy && state.countdownSec != null && preview != previous
+            if (!state.visible || !state.busy || state.countdownSec == null) return@await false
+            assertTrue("The first countdown must be for Send", state.subtitle.contains("send", ignoreCase = true))
+            assertFalse(state.subtitle.contains("tap("))
+            true
         }
-        return preview
     }
 
     fun finish(): List<StepLog> {

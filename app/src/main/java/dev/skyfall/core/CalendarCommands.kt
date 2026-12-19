@@ -36,7 +36,7 @@ object CalendarCommands {
         }
         if (today.matches(text) || search.matches(text) || open.matches(text) || change.matches(text) ||
             clockWords.matches(text)) return true
-        val inPicker = snap.nodes.any { it.resourceId.substringAfterLast('/') in setOf("input_hour", "hours", "input_minute") }
+        val inPicker = CalendarControls.looksLikePicker(snap.nodes)
         if (DraftCommands.isType(text)) return inPicker
         if (inPicker && applyPicker.containsMatchIn(text)) return true
         return submission.containsMatchIn(text) || timeVerb.containsMatchIn(text) &&
@@ -56,12 +56,11 @@ object CalendarCommands {
         signals: RunSignals,
     ): List<StepLog> {
         val start = System.nanoTime()
-        var hold = 0L
         fun result(reason: String, failure: Failure? = null, tool: String = "tap", review: Boolean = false): List<StepLog> {
             val elapsed = (System.nanoTime() - start) / 1_000_000L
             val ok = failure == null
             return listOf(StepLog(command, 1, Paths.FAST, "Calendar", if (ok) tool else "", emptyMap(),
-                0, elapsed, ok, ok && elapsed - hold < StandardEval.FAST_PATH_BUDGET_MS, reason,
+                0, elapsed, ok, ok && elapsed < StandardEval.FAST_PATH_BUDGET_MS, reason,
                 forReview = review, failure = failure))
         }
         fun cancelled() = result("cancelled", Failure.CANCELLED)
@@ -90,19 +89,21 @@ object CalendarCommands {
         val navigation = open.matchEntire(text)
         val edit = change.matchEntire(text)
         val requestedField = field((navigation ?: edit)?.groupValues?.get(1).orEmpty())
-        val desired = CalendarDraft.correctionTime(edit?.groupValues?.get(2) ?: text)
+        var current = initialSnap
+        if (current.header.treeLimited) return unsupported()
+        var picker = CalendarControls.picker(current.nodes)
+        val desired = CalendarDraft.correctionTime(
+            edit?.groupValues?.get(2) ?: text,
+            verified24HourPicker = picker != null && picker.material && !picker.twelveHour,
+        )
         if (navigation == null && desired == null) {
             return result("Say a time with AM or PM, such as “Change the start time to 3:30 PM”.", Failure.UNSUPPORTED_REQUEST)
         }
 
-        var current = initialSnap
-        if (current.header.treeLimited) return unsupported()
-        var picker = CalendarControls.picker(current.nodes)
         val selected = requestedField ?: picker?.field ?: Field.START
         val editor = if (picker == null) CalendarControls.newEvent(current.nodes, selected) else null
         if (picker == null && editor == null) {
-            return if (current.nodes.any { it.resourceId.substringAfterLast('/') in
-                    setOf("input_hour", "input_minute", "hours", "toggle_mode", "button1") }) unsupported() else notReady()
+            return if (CalendarControls.looksLikePicker(current.nodes)) unsupported() else notReady()
         }
         if (picker != null && requestedField != null && picker.field != requestedField) {
             return result("I can't verify which time is open. Check the picker, then say “Set the time to 3 PM”.",
@@ -113,17 +114,9 @@ object CalendarCommands {
             selected == Field.START -> "start time"
             else -> "end time"
         }
-        if (desired != null) {
-            val before = editor?.time ?: picker?.time ?: return unsupported()
-            if (before == desired) return result("The $label is already $desired.", tool = "done", review = true)
-            signals.overlay("Countdown", "Calendar $label · $before → $desired · Review before applying", 5)
-            val started = System.nanoTime()
-            val approve = editor?.let { AgentAction.Tap(it.node.id) }
-                ?: AgentAction.Type(picker?.hour?.id ?: return unsupported(), desired.toString())
-            if (!signals.confirm(approve) || signals.stopped()) return cancelled()
-            hold = (System.nanoTime() - started) / 1_000_000L
-        }
-        if (port.captureScreen() != current || signals.stopped()) return changed()
+        if (signals.stopped() || port.captureScreen() != current || signals.stopped()) return changed()
+        if (desired != null && desired == (editor?.time ?: picker?.time))
+            return result("The $label is already $desired.", tool = "done", review = true)
         signals.overlay("Working", "Calendar $label", null)
 
         // After switching modes, Android may move the picker to make room for the keyboard.
@@ -133,6 +126,8 @@ object CalendarCommands {
             if (next.header.copy(keyboard = current.header.keyboard) != current.header ||
                 next.nodes.size != current.nodes.size || CalendarControls.picker(current.nodes, picker?.twelveHour == false) == null)
                 return false
+            // Material reuses a single unnamed input. Recheck which chip is active after layout changes.
+            if (picker?.material == true && CalendarControls.picker(next.nodes)?.material != true) return false
             return next.nodes.indices.all { i ->
                 val old = current.nodes[i]
                 next.nodes[i].copy(bounds = old.bounds, focused = old.focused) == old
@@ -151,7 +146,15 @@ object CalendarCommands {
                 val next = port.captureScreen()
                 if (!CalendarControls.verified(next) || next.header.treeLimited) return null
                 if (reselect || !sameControls(next)) {
-                    val updated = CalendarControls.picker(next.nodes, known24Hour) ?: return null
+                    val updated = CalendarControls.picker(next.nodes, known24Hour)
+                    if (updated == null) {
+                        // The keyboard may be laid out before the checked chip receives focus.
+                        // Wait for that transition without repeating the tap or typing into a partial UI.
+                        if (action is AgentAction.Tap && picker?.material == true &&
+                            next.nodes.first().windowId == current.nodes.first().windowId &&
+                            CalendarControls.looksLikePicker(next.nodes)) return@repeat
+                        return null
+                    }
                     if (!check(updated)) return null
                     current = next
                     return updated
@@ -190,7 +193,17 @@ object CalendarCommands {
             } ?: return changed()
         }
         if (!state.numeric) state = switchMode() ?: return if (signals.stopped()) cancelled() else unsupported()
+        suspend fun activate(hour: Boolean): Picker? {
+            val control = if (hour) state.hour else state.minute
+            if (control.editable) return state
+            if (!state.material || !state.numeric) return null
+            return perform(AgentAction.Tap(control.id)) {
+                it.sameDialog(state) && it.numeric && it.time == state.time &&
+                    (if (hour) it.hour else it.minute).editable
+            }
+        }
         if (state.time.hour != desired.hour) {
+            state = activate(hour = true) ?: return changed()
             val hour = if (state.twelveHour) ((desired.hour + 11) % 12 + 1).toString()
                 else desired.hour.toString().padStart(2, '0')
             state = perform(AgentAction.Type(state.hour.id, hour)) {
@@ -199,6 +212,7 @@ object CalendarCommands {
             } ?: return changed()
         }
         if (state.time.minute != desired.minute) {
+            state = activate(hour = false) ?: return changed()
             val minute = desired.minute.toString().padStart(2, '0')
             state = perform(AgentAction.Type(state.minute.id, minute)) {
                 it.sameDialog(state) && it.numeric && it.minute.inputValue == minute && it.time == desired

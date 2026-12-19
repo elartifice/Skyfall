@@ -83,6 +83,15 @@ object ChatTargets {
         return displayName(header.label).equals(displayName(title), true) && matchesThread(header.label, nodes)
     }
 
+    /** A numbered row may open a community landing page. Never use it to authorize a draft. */
+    internal fun openedPosition(title: String, nodes: List<UiNode>): Boolean {
+        if (opened(title, nodes)) return true
+        if (title.isBlank() || nodes.any { it.packageName != "com.whatsapp" || it.editable }) return false
+        val header = nodes.singleOrNull { it.resource == "community_navigation_header" } ?: return false
+        val name = nodes.singleOrNull { it.resource == "community_navigation_communityName" } ?: return false
+        return name.windowId == header.windowId && header.contains(name) && name.label.trim().equals(title.trim(), true)
+    }
+
     fun isChatRequest(clause: String): Boolean = target(clause) != null
 
     internal fun namedRecipient(clause: String): String? = target(clause)?.takeUnless { value ->

@@ -23,6 +23,7 @@ import dev.skyfall.core.CalendarDraft
 import dev.skyfall.core.AppHints
 import dev.skyfall.core.Bounds
 import dev.skyfall.core.ChatTargets
+import dev.skyfall.core.WhatsAppComposer
 import dev.skyfall.core.WhatsAppSearch
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.NodeLabels
@@ -146,6 +147,13 @@ class SkyfallAccessibilityService : AccessibilityService() {
         }
         observedWindow = root.windowId
         liveKeys = bag
+        if (pkg == "com.whatsapp" && !treeLimited) {
+            val field = WhatsAppComposer.entry(nodes)
+            val handle = field?.let { bag[it.sourceKey] }
+            if (handle != null && !handle.isPassword && !handle.isShowingHintText) {
+                return WhatsAppComposer.capture(nodes, handle.editorState())
+            }
+        }
         return nodes
     }
 
@@ -223,6 +231,16 @@ class SkyfallAccessibilityService : AccessibilityService() {
         val handle = liveKeys[node.sourceKey]
             ?: return ExecResult(false, "node ${action.nodeId} is gone")
         if (!handle.isEnabled || !handle.isVisibleToUser) return ExecResult(false, "That control isn't available.")
+        if (node.packageName == "com.whatsapp" && WriteActionSafeguard.isSubmission(node)) {
+            val editor = WhatsAppComposer.entry(nodes)?.let { liveKeys[it.sourceKey] }
+            if (editor == null || !editor.refresh() || !editor.isVisibleToUser || !editor.isEnabled ||
+                editor.isPassword || editor.isShowingHintText || editor.windowId != node.windowId ||
+                editor.packageName?.toString() != node.packageName ||
+                editor.viewIdResourceName?.substringAfterLast('/') != "entry" ||
+                !WhatsAppComposer.canSend(nodes, editor.editorState())) {
+                return ExecResult(false, "I couldn't verify the WhatsApp draft. Nothing was sent.")
+            }
+        }
         if (node.selected && node.role == "tab") return ExecResult(true, node.label)
         if (clickNode(handle)) return ExecResult(true, node.label)
         if (node.clickable || WriteActionSafeguard.requiresConfirm(action, nodes)) {
@@ -251,6 +269,21 @@ class SkyfallAccessibilityService : AccessibilityService() {
     private fun clickNode(node: AccessibilityNodeInfo): Boolean =
         runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
 
+    private fun AccessibilityNodeInfo.editorState() = WhatsAppComposer.Editor(
+        text?.toString().orEmpty(), hintText?.toString().orEmpty(), textSelectionStart, textSelectionEnd,
+    )
+
+    private fun stillEmpty(handle: AccessibilityNodeInfo, nodes: List<UiNode>): Boolean {
+        if (handle.isShowingHintText || handle.text.isNullOrEmpty()) return true
+        if (treeLimited || handle.packageName?.toString() != "com.whatsapp" ||
+            handle.viewIdResourceName?.substringAfterLast('/') != "entry") return false
+        val indicator = WhatsAppComposer.emptyIndicator(nodes, handle.editorState()) ?: return false
+        val mic = liveKeys[indicator.sourceKey] ?: return false
+        return mic.refresh() && mic.isVisibleToUser && mic.isEnabled && mic.windowId == handle.windowId &&
+            mic.packageName?.toString() == indicator.packageName &&
+            mic.viewIdResourceName?.substringAfterLast('/') == indicator.resourceId
+    }
+
     private fun type(action: AgentAction.Type, nodes: List<UiNode>): ExecResult {
         val target = nodes.singleOrNull { it.id == action.nodeId && it.editable }
             ?: return ExecResult(false, "The text field is no longer available.")
@@ -261,11 +294,13 @@ class SkyfallAccessibilityService : AccessibilityService() {
         }
         val verifyField = ChatTargets.isEntry(target.packageName, target.resourceId) ||
             WhatsAppSearch.isSearchInput(target.packageName, target.resourceId)
+        var current = nodes
         if (!handle.isFocused) {
             handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             if (verifyField) {
                 // Focus may restore a saved draft or swap the editor. Reacquire its live handle.
                 val fresh = captureTree()
+                current = fresh
                 val rebound = NodeRebind.align(action, nodes, fresh) as? AgentAction.Type
                     ?: return ExecResult(false, "The chat or draft changed. Nothing was typed.")
                 val field = fresh.singleOrNull { it.id == rebound.nodeId && it.editable }
@@ -277,7 +312,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
                 !handle.isVisibleToUser || handle.isPassword || handle.windowId != target.windowId ||
                 handle.packageName?.toString() != target.packageName ||
                 handle.viewIdResourceName?.substringAfterLast('/') != target.resourceId.substringAfterLast('/') ||
-                (!handle.isShowingHintText && !handle.text.isNullOrEmpty()))) {
+                !stillEmpty(handle, current))) {
             return ExecResult(false, "The chat or draft changed. Nothing was typed.")
         }
         val args = Bundle().apply {
@@ -286,7 +321,9 @@ class SkyfallAccessibilityService : AccessibilityService() {
         // Never paste again after a delayed response, or type into another focused field.
         val accepted = handle.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (!accepted) return ExecResult(false, "This app didn't accept text in that field.")
-        if (handle.refresh() && handle.text?.toString() == action.text) return ExecResult(true, action.text)
+        val prompt = target.packageName == "com.whatsapp" && target.resourceId == "entry" &&
+            WhatsAppComposer.needsReadback(action.text)
+        if (!prompt && handle.refresh() && handle.text?.toString() == action.text) return ExecResult(true, action.text)
         // The agent rechecks delayed text updates on a fresh tree without blocking the main thread.
         return ExecResult(false, "Waiting for draft readback", pendingReadback = true)
     }

@@ -36,10 +36,7 @@ import dev.skyfall.core.WifiQuestion
 import dev.skyfall.core.WriteActionSafeguard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 class SkyfallAgent(
     private val port: DevicePort,
@@ -235,11 +232,11 @@ class SkyfallAgent(
         if (signals.stopped()) return steps
         // The device rebinds this exact row and its ordered siblings again immediately before tapping.
         val tap = act(command, steps.size + 1, Paths.FAST, row, current, Trace())
-        if (tap.executed && !awaitCheck { ChatTargets.opened(title, it) }) {
+        if (tap.executed && !awaitCheck { ChatTargets.openedPosition(title, it) }) {
             return steps + tap.copy(executed = false, pass = false, failure = Failure.WHATSAPP_THREAD_UNVERIFIED,
                 detail = "I couldn't verify the opened conversation. Check WhatsApp.")
         }
-        return steps + tap
+        return steps + if (tap.executed) tap.copy(detail = "WhatsApp · #$index") else tap
     }
 
     private suspend fun whatsapp(
@@ -303,10 +300,10 @@ class SkyfallAgent(
             body == null && ChatTargets.visibleCount(nodes) > 0 ||
             canSearch(nodes) || WhatsAppSearch.newChatButton(nodes) != null
         val unavailable = "I couldn't verify the WhatsApp chat. Nothing was typed in a conversation."
-        // A corrected or expanded contact name must be visible to the user before navigation.
+        // A unique local match can navigate immediately. Resolve the same identity again
+        // before opening and before writing, even when speech omitted part of the name.
         if (person != null && !name.equals(spoken, true)) {
-            signals.overlay("Countdown", "Open $name in WhatsApp", 5)
-            if (!signals.confirm(AgentAction.OpenApp("WhatsApp")) || signals.stopped()) return stop(Failure.CANCELLED, "cancelled")
+            signals.overlay("Working", "Open $name in WhatsApp", null)
         }
         if (person != null) {
             if (!port.currentContact(person) || signals.stopped()) return changed()
@@ -683,33 +680,25 @@ class SkyfallAgent(
         if (target != null && WriteActionSafeguard.isPayment(target)) {
             return failed(command, stepIndex, path, "I can't make payments.")
         }
+        // X uses the same "Post" label on the timeline and inside an editor. The
+        // timeline exception must never apply to a draft or to a guessed model action.
+        val openingComposer = target != null && path == Paths.FAST && DraftCommands.isCompose(clause) &&
+            nodes.none { it.editable } && DraftCommands.composer(nodes) == action
         if (target != null && WriteActionSafeguard.isSubmission(target)) {
-            // A fuzzy match, failed app launch or model guess cannot authorize submission.
             val submit = FastPath.isSend(clause) || FastPath.isPost(clause)
-            val compose = DraftCommands.isCompose(clause) && DraftCommands.composer(nodes) == action &&
-                nodes.none { it.editable }
-            if (!submit && !compose) return failed(command, stepIndex, path, "Please name the send or post action explicitly.")
+            if (!submit && !openingComposer) return failed(command, stepIndex, path, "Please name the send or post action explicitly.")
+        }
+        // Removing the timer does not authorize the model to invent edits or submit actions.
+        if (path == Paths.ANDY && WriteActionSafeguard.requiresExplicitRequest(action, nodes)) {
+            return failed(command, stepIndex, path, "Please name the write action explicitly.")
         }
         var holdMs = 0L
-        val guarded = WriteActionSafeguard.requiresConfirm(action, nodes)
-        if (guarded) {
-            if (path == Paths.ANDY) return failed(command, stepIndex, path, "Please name the write action explicitly.")
-            val preview = when (action) {
-                is AgentAction.Type -> if (recipient == null) "Type “${action.text}”" else "Draft for $recipient · “${action.text}”"
-                is AgentAction.ComposeEvent -> with(action.event) {
-                    val zone = ZoneId.of(zoneId)
-                    val start = Instant.ofEpochMilli(startMillis).atZone(zone)
-                    val end = Instant.ofEpochMilli(endMillis).atZone(zone)
-                    val date = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
-                    val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-                    "Draft “$title” · ${start.format(date)} – ${end.format(time)}"
-                }
-                is AgentAction.SearchMaps -> "Search Google Maps for “${action.query}”"
-                else -> when {
-                    target?.label.equals("Send", ignoreCase = true) && FastPath.isSend(clause) -> "Send message"
-                    target?.label.equals("Post", ignoreCase = true) && FastPath.isPost(clause) -> "Publish post"
-                    else -> "Tap ${target?.label?.ifBlank { target.resourceId } ?: "button"}"
-                }
+        if (!openingComposer && WriteActionSafeguard.requiresConfirm(action, nodes)) {
+            val preview = when {
+                action is AgentAction.SearchMaps -> "Search Google Maps for “${action.query}”"
+                target?.label.equals("Send", ignoreCase = true) && FastPath.isSend(clause) -> "Send message"
+                target?.label.equals("Post", ignoreCase = true) && FastPath.isPost(clause) -> "Publish post"
+                else -> "Tap ${target?.label?.ifBlank { target.resourceId } ?: "button"}"
             }
             signals.overlay("Countdown", preview, 5)
             val holdStart = System.nanoTime()
@@ -747,8 +736,14 @@ class SkyfallAgent(
             is AgentAction.Answer -> ExecResult(action.text.isNotBlank(), action.text)
             is AgentAction.Done -> ExecResult(true, "done")
             else -> {
-                signals.overlay(titleFor(path), target?.label?.takeIf { it.isNotBlank() } ?: action.display(), null)
-                port.execute(action, nodes)
+                // WhatsApp's parent label includes the last message. Keep it out of the
+                // floating bubble and receipt even when the row is tapped by name.
+                val chatRow = target != null && target.packageName == "com.whatsapp" &&
+                    ChatTargets.visibleTitleFor(target.id, nodes) != null
+                val caption = if (chatRow) "WhatsApp" else target?.label?.takeIf { it.isNotBlank() } ?: action.display()
+                signals.overlay(titleFor(path), caption, null)
+                val executed = port.execute(action, nodes)
+                if (chatRow && executed.ok) executed.copy(detail = "WhatsApp") else executed
             }
         }
         val checked = if (action is AgentAction.Type && (result.pendingReadback || recipient != null && result.ok)) {

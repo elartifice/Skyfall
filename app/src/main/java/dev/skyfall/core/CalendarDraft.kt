@@ -86,10 +86,11 @@ sealed interface CalendarDraft {
             times.all { it[1].length == 2 && ':' in it[0] && it[2].isNotEmpty() } &&
                 times.any { it[1].startsWith('0') || it[1].toInt() > 12 }
 
-        /** A correction has no second time to supply the missing AM/PM. */
-        internal fun correctionTime(text: String): LocalTime? {
+        /** A verified 24-hour picker can disambiguate a complete HH:mm such as 10:45. */
+        internal fun correctionTime(text: String, verified24HourPicker: Boolean = false): LocalTime? {
             val parts = time.matchEntire(text)?.groupValues ?: return null
-            if (parts[3].isEmpty() && !explicit24Hour(parts)) return null
+            val complete = verified24HourPicker && parts[1].length == 2 && ':' in text && parts[2].length == 2
+            if (parts[3].isEmpty() && !complete && !explicit24Hour(parts)) return null
             return localTime(parts, parts[3])
         }
 

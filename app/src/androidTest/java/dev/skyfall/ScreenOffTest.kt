@@ -20,7 +20,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ScreenOffTest {
     @Test
-    fun screenOffCancelsPendingTypingBeforeWake() {
+    fun screenOffCancelsPendingSendBeforeWake() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val keyguard = context.getSystemService(KeyguardManager::class.java)
@@ -41,9 +41,13 @@ class ScreenOffTest {
 
         withMessageTarget { target ->
             val device = UiDevice.getInstance(instrumentation)
-            target.run("type cancel this when the screen turns off")
-            target.awaitHold()
-            target.onScreen { assertTrue(it.field.text.isEmpty()) }
+            val draft = "Running ten minutes late"
+            target.run("type $draft and send a message")
+            target.awaitSendCountdown()
+            target.onScreen {
+                assertEquals(draft, it.field.text.toString())
+                assertTrue(it.result.text.isEmpty())
+            }
             check(!secure() && !keyguard.isKeyguardLocked && power.isInteractive)
             try {
                 device.sleep()
@@ -61,13 +65,14 @@ class ScreenOffTest {
                 await("nonsecure emulator unlocked") { !keyguard.isKeyguardLocked }
             }
 
-            val step = target.finish().single()
-            assertEquals("type", step.tool)
-            assertFalse(step.executed)
-            assertEquals("cancelled", step.detail)
+            val steps = target.finish()
+            assertEquals(listOf("type", "tap"), steps.map { it.tool })
+            assertTrue(steps.first().executed)
+            assertFalse(steps.last().executed)
+            assertEquals("cancelled", steps.last().detail)
             target.awaitReady()
             target.onScreen {
-                assertTrue("The field must remain empty after wake", it.field.text.isEmpty())
+                assertEquals("The draft must survive wake", draft, it.field.text.toString())
                 assertTrue("The local outbox must remain empty", it.result.text.isEmpty())
             }
         }

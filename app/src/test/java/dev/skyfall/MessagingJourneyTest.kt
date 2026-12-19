@@ -19,7 +19,7 @@ class MessagingJourneyTest {
             assertEquals(listOf("openApp", "tap", "type"), steps.map { it.tool })
             assertTrue(steps.all { it.executed && it.path == Paths.FAST })
             assertEquals("Marc Example", phone.recipient)
-            assertEquals(listOf(AgentAction.Type(6, body)), phone.holds)
+            assertTrue(phone.holds.isEmpty())
             assertEquals(body, phone.draft)
             assertTrue(steps.last().forReview)
             assertEquals(StepCopy.Answer("Draft ready in WhatsApp. Review before sending."), StepPhrase.of(steps.last()))
@@ -49,7 +49,7 @@ class MessagingJourneyTest {
 
         assertEquals(listOf("openApp", "tap", "type", "tap"), steps.map { it.tool })
         assertTrue(steps.all { it.executed && it.path == Paths.FAST })
-        assertEquals(listOf("type", "tap"), phone.holds.map { it.tool })
+        assertEquals(listOf("tap"), phone.holds.map { it.tool })
         assertEquals(listOf("Marc Example" to "See you at 5, then call me!"), phone.outbox)
         assertEquals("", phone.draft)
     }
@@ -61,7 +61,7 @@ class MessagingJourneyTest {
         val steps = phone.agent.run("Type how are you doing and send a message")
 
         assertEquals("Marc Example", phone.recipient)
-        assertEquals(listOf(AgentAction.Type(6, "how are you doing"), AgentAction.Tap(7)), phone.holds)
+        assertEquals(listOf(AgentAction.Tap(7)), phone.holds)
         assertEquals("cancelled", steps.last().detail)
         assertFalse(steps.last().executed)
         assertEquals("how are you doing", phone.draft)

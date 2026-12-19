@@ -16,11 +16,12 @@ internal object CalendarControls {
         private val amButton: UiNode?,
         private val pmButton: UiNode?,
         val modeSwitch: UiNode?,
+        val material: Boolean = false,
     ) {
         fun periodFor(desired: LocalTime): UiNode? = if (desired.hour < 12) amButton else pmButton
-        val numeric get() = hour.editable
+        val numeric get() = hour.editable || minute.editable
         fun sameDialog(other: Picker): Boolean = hour.windowId == other.hour.windowId &&
-            twelveHour == other.twelveHour && field == other.field
+            material == other.material && twelveHour == other.twelveHour && field == other.field
     }
 
     private val UiNode.resource get() = resourceId.substringAfterLast('/')
@@ -68,8 +69,82 @@ internal object CalendarControls {
         return if (field == Field.START) start else end
     }
 
-    /** Android TimePickerDialog, either its analog header or its two separate numeric inputs. */
+    fun looksLikePicker(nodes: List<UiNode>): Boolean = nodes.any {
+        it.resource.contains("timepicker") || it.resource.contains("time_picker") ||
+            it.resource in setOf("hours", "minutes", "input_hour", "input_minute", "radial_picker", "toggle_mode",
+                "material_hour_tv", "material_minute_tv", "material_label")
+    }
+
+    /**
+     * Google Calendar's 24-hour Material dialog. In keyboard mode there is only one EditText.
+     * The checked chip covers that field. Its sibling has the other value and can activate it.
+     * Bounds establish relationships only, never tap coordinates.
+     */
+    private fun materialPicker(nodes: List<UiNode>): Picker? {
+        fun one(id: String) = nodes.singleOrNull { it.resource == id }?.takeIf { it.enabled }
+        val title = one("header_title") ?: return null
+        val mode = one("material_timepicker_mode_button")?.takeIf { it.button } ?: return null
+        val ok = one("material_timepicker_ok_button")?.takeIf { it.button } ?: return null
+        val cancel = one("material_timepicker_cancel_button")?.takeIf { it.button } ?: return null
+        if (title.words != "select time" || title.clickable || title.editable || ok.words != "ok" ||
+            cancel.words != "cancel" || nodes.any {
+                it.packageName != PACKAGE || it.windowId != title.windowId || it.words in periodLabels ||
+                    it.resource.contains("period") || it.resource.contains("am_pm") ||
+                    it.words in setOf("save", "delete", "guardar", "eliminar")
+            }) return null
+
+        val hour: UiNode
+        val minute: UiNode
+        val inputs = nodes.filter { it.editable }
+        if (inputs.isEmpty()) {
+            if (mode.words != "switch to text input mode for the time input.") return null
+            hour = one("material_hour_tv")?.takeIf { it.button } ?: return null
+            minute = one("material_minute_tv")?.takeIf { it.button } ?: return null
+            if (hour.checked == minute.checked || hour.role != "switch" || minute.role != "switch") return null
+            // A 12-hour dial or a partial clock face cannot prove this is a 24-hour picker.
+            val dial = nodes.filter { it.clickable && it !in listOf(hour, minute, mode, ok, cancel) }
+            if (dial.size != 24 || dial.any { !digits.matches(it.text) || !it.button } ||
+                dial.map { it.text.toInt() }.sorted() != (0..23).toList()) return null
+        } else {
+            if (mode.words != "switch to clock mode for the time input.") return null
+            val input = inputs.singleOrNull()?.takeIf {
+                it.className == "EditText" && it.enabled && it.focused && it.clickable &&
+                    !it.bounds.isEmpty && it.inputValue == it.text
+            } ?: return null
+            val labels = nodes.filter { it.resource == "material_label" }
+            if (labels.size != 2) return null
+            val chips = nodes.filter { it.clickable && it !in listOf(mode, ok, cancel, input) }
+            if (chips.size != 2 || chips.count { it.checked } != 1 ||
+                chips.any { !it.button || it.role != "switch" || it.bounds.isEmpty }) return null
+            fun valueFor(name: String): UiNode? {
+                val label = labels.singleOrNull { it.words == name && !it.clickable && !it.bounds.isEmpty } ?: return null
+                val chip = chips.singleOrNull {
+                    it.bounds.left == label.bounds.left && it.bounds.right == label.bounds.right &&
+                        it.bounds.bottom == label.bounds.top
+                } ?: return null
+                if (!chip.checked) return chip
+                return input.takeIf { it.bounds == chip.bounds && chip.text.isEmpty() }
+            }
+            hour = valueFor("hour") ?: return null
+            minute = valueFor("minute") ?: return null
+            if (hour.editable == minute.editable) return null
+        }
+        val a = hour.bounds
+        val b = minute.bounds
+        if (a.isEmpty || b.isEmpty || a.right >= b.left || a.top != b.top || a.bottom != b.bottom ||
+            nodes.count { it.text == ":" && !it.clickable && it.bounds.left == a.right && it.bounds.right == b.left } != 1 ||
+            !digits.matches(hour.text) || !digits.matches(minute.text)) return null
+        val h = hour.text.toInt()
+        val m = minute.text.toInt()
+        if (h !in 0..23 || m !in 0..59) return null
+        return Picker(hour, minute, LocalTime.of(h, m), null, false, null, null, mode, material = true)
+    }
+
+    fun hasMaterialPicker(nodes: List<UiNode>) = nodes.any { it.resource.startsWith("material_timepicker_") }
+
+    /** Android TimePickerDialog, or Google Calendar's Material picker. */
     fun picker(nodes: List<UiNode>, known24Hour: Boolean = false): Picker? {
+        if (hasMaterialPicker(nodes)) return materialPicker(nodes)
         fun control(id: String) = nodes.singleOrNull { it.resource == id }?.takeIf { it.enabled }
         val ok = control("button1") ?: return null
         val cancel = control("button2") ?: return null

@@ -72,6 +72,20 @@ class RecordingCommandsTest {
         assertEquals(listOf("what is on this screen and tap Send"), FastPath.splitClauses("what is on this screen and tap Send"))
     }
 
+    @Test fun xTimelineAndDraftAreImmediateButOnlyExplicitPublicationStartsTheTimer() = runBlocking {
+        val home = Fixture(listOf(control(1, "For you"), control(2, "Following"), post), false, false)
+        home.agent.run("start a new post")
+        assertEquals(listOf(AgentAction.Tap(6)), home.dispatched)
+        assertTrue(home.approvals.isEmpty())
+        val editor = Fixture(listOf(field, post), false, false)
+        editor.agent.run("type today's notes in the X post")
+        assertEquals(listOf(AgentAction.Type(5, "today's notes")), editor.dispatched)
+        assertTrue(editor.approvals.isEmpty())
+        val filled = Fixture(listOf(field.copy(text = "draft", inputValue = "draft"), post), false, false)
+        filled.agent.run("publish")
+        assertEquals(listOf(AgentAction.Tap(6)), filled.approvals)
+    }
+
     @Test fun xDraftDoesNotPublishAndNeverFillsADirectMessage() {
         val composer = listOf(field, post)
         assertEquals(AgentAction.Tap(3), FastPath.match("start a new post", listOf(control(3, "New post"))))
@@ -193,7 +207,11 @@ class RecordingCommandsTest {
             return VisionAnswer("Timer", 10)
         }
         override fun stopped() = false
-        override suspend fun confirm(action: AgentAction) = true
+        val approvals = mutableListOf<AgentAction>()
+        override suspend fun confirm(action: AgentAction): Boolean {
+            approvals += action
+            return true
+        }
         override fun overlay(title: String, subtitle: String, countdownSec: Int?) = Unit
     }
 }

@@ -27,7 +27,9 @@ object UiTreeCompactor {
 
     private val lists = setOf("RecyclerView", "ListView", "GridView")
 
+    private val composerControls = setOf("voice_note_btn", "send", "send_button", "send_target")
     private val contactContext = setOf(
+        "community_navigation_header", "community_navigation_communityName",
         "message_list", "message_text", "conversation_row_name", "msg_from_tv", "group_icon", "group_photo", "contactpicker_row_name",
         "contact_picker_toolbar", "search_section_header", "search_result_header", "conversations_row_header",
         "search_result_message", "search_grouped_message_result", "search_loading_row", "search_loading_state",
@@ -47,7 +49,8 @@ object UiTreeCompactor {
                 return
             }
             val label = displayLabel(node)
-            val preserve = node.resourceId.endsWith("contact_name") ||
+            val preserve = (node.packageName == "com.whatsapp" && node.resourceId in composerControls) ||
+                node.resourceId.endsWith("contact_name") ||
                 node.resourceId in contactContext
             val covered = !preserve && !node.clickable && !node.editable && !node.scrollable &&
                 ancestorLabel != null &&

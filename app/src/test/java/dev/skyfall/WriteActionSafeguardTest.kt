@@ -24,9 +24,10 @@ class WriteActionSafeguardTest {
     )
 
     @Test
-    fun typingAlwaysWaits() {
-        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, "hello"), nodes))
-        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, ""), nodes))
+    fun typingSkipsTheTimerButStillRequiresAnExplicitCommand() {
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, "hello"), nodes))
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, ""), nodes))
+        assertTrue(WriteActionSafeguard.requiresExplicitRequest(AgentAction.Type(10, "hello"), nodes))
     }
 
     @Test
