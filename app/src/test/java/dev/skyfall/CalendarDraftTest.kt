@@ -27,6 +27,17 @@ class CalendarDraftTest {
     }
 
     @Test
+    fun acceptsSpokenMinutesOnlyWithAnUnambiguousPeriod() {
+        val prefix = "put dentist on my calendar tomorrow from "
+        val expected = CalendarDraft.parse(prefix + "9:00 AM to 9:30 AM", clock) as CalendarDraft.Ready
+        assertEquals(expected, CalendarDraft.parse(prefix + "9 to 9 30 a.m. let me review it first", clock))
+        assertEquals(expected, CalendarDraft.parse(prefix + "9 00 AM to 9 30 AM", clock))
+        for (invalid in listOf("9 to 9 30", "09 00 to 09 30", "9 to 9 60 am", "9 to 9 3 am", "9 to 9 30 10 am")) {
+            decline(prefix + invalid)
+        }
+    }
+
+    @Test
     fun preservesTitleAndResolvesExplicitTimesAgainstTheDeviceDate() {
         val ny = ZoneId.of("America/New_York")
         val yearEnd = Clock.fixed(Instant.parse("2027-01-01T04:30:00Z"), ny) // December 31 locally.

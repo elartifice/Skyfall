@@ -2,7 +2,7 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
-## Development checks for 0.1.17
+## Development checks for 0.1.18
 
 Use `skyfall-dev-fast`, the Android 15 Pixel 8 Pro emulator, for Skyfall development. On 19 December 2026 we tested a debug installation with real Andy-Select weights and no cloud credentials. The commands enter the runtime after transcription. We checked the outcomes independently of Skyfall’s success indicator.
 
@@ -11,7 +11,7 @@ Use `skyfall-dev-fast`, the Android 15 Pixel 8 Pro emulator, for Skyfall develop
 | 8:30 AM alarm | Worked | The target turned on, a repeat left it on, the other alarm stayed off and cleanup turned the target off. |
 | Eiffel Tower | Worked | The place card showed Eiffel Tower with Directions available. The separate guided test matched the landmark and Paris address in one row. |
 | Workout | Worked | Start opened Clock and started the stopwatch. “Pause it” froze a nonzero reading and “Reset it” returned it to zero. |
-| Dentist | Draft handoff verified | One editor request contained Dentist, tomorrow’s local date, 9 to 9:30 AM and the time zone. Cancellation prevented the request. Google Calendar required sign-in before displaying an editor. |
+| Dentist | Draft handoff verified | One editor request contained Dentist, tomorrow’s local date, 9 to 9:30 AM and the time zone. Test both “9:30 AM” and Android’s offline transcription “9 30 a.m.”. Cancellation prevented the request. Google Calendar required sign-in before displaying an editor. |
 | Wi-Fi | Status only | Skyfall reported the active connection and Android’s internet check. The service received no readable Settings window. The separate test requiring the network name still fails. Neither radio changed. |
 | WhatsApp | Simulated conversation | The natural request selected one visible contact and left a draft. Ambiguous names, changed chats and existing drafts stopped the write. On the emulator without WhatsApp, Skyfall stopped at launch. No message was sent. |
 

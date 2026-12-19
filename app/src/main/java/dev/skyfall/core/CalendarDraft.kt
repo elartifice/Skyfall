@@ -22,7 +22,8 @@ sealed interface CalendarDraft {
         private val courtesy = pattern("""^(?:(?:can|could|would) you )?(?:please,? )?""")
         private val review = pattern("""[.,]? (?:and )?let me review it(?: first)?$""")
         private val range = pattern("""(.{1,140}?) (?:for )?(today|tomorrow),? (?:from )?(.{1,13}?) (?:to|until) (.{1,13})""")
-        private val time = pattern("""([0-9]{1,2})(?::([0-9]{2}))?(?: ?([ap])\.? ?m\.?)?""")
+        // Android offline speech can transcribe "nine thirty AM" as "9 30 a.m.".
+        private val time = pattern("""([0-9]{1,2})(?:[: ]([0-9]{2}))?(?: ?([ap])\.? ?m\.?)?""")
         private val calendar = pattern(
             """(?:put|add|schedule) (.+?) (?:on|in|to|into) (?:(?:my|the) )?(?:google )?calendar""",
         )
@@ -83,7 +84,7 @@ sealed interface CalendarDraft {
 
         private fun explicit24Hour(start: List<String>, end: List<String>): Boolean {
             val pair = listOf(start, end)
-            return pair.all { it[1].length == 2 && it[2].isNotEmpty() } &&
+            return pair.all { it[1].length == 2 && ':' in it[0] && it[2].isNotEmpty() } &&
                 pair.any { it[1].startsWith('0') || it[1].toInt() > 12 }
         }
 

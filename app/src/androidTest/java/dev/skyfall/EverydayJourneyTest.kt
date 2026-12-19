@@ -45,16 +45,26 @@ class EverydayJourneyTest {
 
     @Test
     fun preparesOneDentistDraftForReviewFromHome() = withCalendarMonitor { runtime, launches ->
+        checkDentistDraft(runtime, launches, dentist, "Dentist")
+    }
+
+    @Test
+    fun acceptsOfflineSpeechMinutesInTheCalendarDraft() = withCalendarMonitor { runtime, launches ->
+        val transcript = "put dentist on my calendar tomorrow from 9 to 9 30 a.m. let me review it first"
+        checkDentistDraft(runtime, launches, transcript, "dentist")
+    }
+
+    private fun checkDentistDraft(runtime: SkyfallRuntime, launches: List<Intent>, words: String, title: String) {
         val zone = ZoneId.systemDefault()
         val tomorrow = LocalDate.now(zone).plusDays(1)
         val started = SystemClock.elapsedRealtime()
-        runtime.localCommand(dentist, "openApp")
+        runtime.localCommand(words, "openApp")
         assertTrue("The review window ended early", SystemClock.elapsedRealtime() - started >= WriteActionSafeguard.HOLD_MS)
 
         val editor = launches.single()
         assertEquals(Intent.ACTION_INSERT, editor.action)
         assertEquals(CalendarContract.Events.CONTENT_URI, editor.data)
-        assertEquals("Dentist", editor.getStringExtra(CalendarContract.Events.TITLE))
+        assertEquals(title, editor.getStringExtra(CalendarContract.Events.TITLE))
         fun expected(minute: Int) = tomorrow.atTime(9, minute).atZone(zone).toInstant().toEpochMilli()
         assertEquals(expected(0), editor.getLongExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, -1))
         assertEquals(expected(30), editor.getLongExtra(CalendarContract.EXTRA_EVENT_END_TIME, -1))
