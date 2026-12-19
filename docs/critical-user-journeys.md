@@ -2,7 +2,7 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
-## Real phone checks on 0.1.24
+## Real phone checks on 0.1.27
 
 Tap the floating status pill to start continuous commands. The microphone inside the text field only dictates text. A second tap or “Stop listening” ends continuous listening.
 
@@ -11,6 +11,7 @@ Tap the floating status pill to start continuous commands. The microphone inside
 - Start a new X post and dictate a line. Opening the composer and drafting should be immediate. Test the final send countdown on a local test surface. Cancel by voice or button and verify the entire draft remains.
 - Calendar opens a draft for review. Select a time in the editor and try “Change the time to 10:45” in the 24-hour Material picker. Verify the values before pressing OK or Save manually.
 - External submissions, reactions and direct queries sent to Maps retain their cancellation window. The sections below document earlier versions and their older timer behavior.
+- On a local test surface, verify a positional tap cannot authorize Delete. Naming an ordinary local control should take effect immediately. Submit should have a single five-second timer. A payment must stay blocked.
 
 ## Diagnosing a phone test on 0.1.23
 

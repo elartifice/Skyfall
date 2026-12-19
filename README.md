@@ -16,8 +16,8 @@ For a GitHub installation, **Skyfall → Settings → Check for updates** shows 
 | “Open the alarm clock” then “Turn on the first alarm” | Opens Alarms and checks the switch state. Repeating the command leaves it on. You can also name a visible time such as “Activate the 5:20 alarm”. |
 | “Switch to world clock” | Selects Clock in Google Clock. |
 | “Open the second chat” | Uses visible WhatsApp chat rows. For a name, say “Open Taylor’s chat”. If several names match, use a full name. |
-| “Type how are you” | Shows the text for five seconds and fills the active message field. |
-| “Type how are you and send a message” | Shows separate cancel windows for typing and sending. A changed draft stops the send. To dictate the words “and send a message” literally in typed commands, quote the entire message. |
+| “Type how are you” | Fills the active message field immediately and leaves it unsent. |
+| “Type how are you and send a message” | Types immediately, then waits five seconds before sending. Say “cancel” to keep the draft. A changed draft stops the send. To dictate the words “and send a message” literally in typed commands, quote the entire message. |
 | “Start a new post” then “Say hello world” | Opens the X editor and fills the draft. Publishing requires a separate “Post” instruction. |
 | “Create a new event” | Opens the calendar app’s event form. You review and save it there. |
 | “What’s on my screen?” | Reads visible labels locally when available. |
@@ -30,7 +30,7 @@ Keep the phone unlocked and the relevant screen visible. App versions, language 
 2. Run Andy-Select locally for unresolved navigation, scoring up to 40 relevant controls from a larger screen snapshot. Low confidence or a handoff stops the action. The model cannot supply draft text or authorize a guarded action.
 3. Answer screen questions locally where possible. Optional vision can answer visual questions or suggest a visible control if you separately enable navigation hints.
 
-Typing and recognized write controls such as Send, Post, Delete and Confirm get a five-second cancel window. Immediately before execution, Skyfall reads the active app again to check the control and draft. Recognized payment actions are blocked. These checks rely on labels supplied by the app. Review the countdown and avoid sensitive workflows.
+Opening chats and preparing drafts happen immediately. Recognized outbound actions such as Send, Post, reactions and direct Maps searches give you five seconds to cancel. Local actions such as Delete can take effect immediately when explicitly named. Skyfall checks the active app again before acting and blocks recognized payment actions. These checks rely on labels supplied by the app. Review the countdown and avoid sensitive workflows.
 
 `ActionModel` is the seam for the runtime. The fast path and the write safeguard do not know about llama.cpp.
 

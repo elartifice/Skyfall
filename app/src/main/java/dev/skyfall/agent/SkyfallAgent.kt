@@ -680,6 +680,9 @@ class SkyfallAgent(
         if (target != null && WriteActionSafeguard.isPayment(target)) {
             return failed(command, stepIndex, path, "I can't make payments.")
         }
+        if (target != null && WriteActionSafeguard.unnamedChange(target, clause)) {
+            return failed(command, stepIndex, path, "Please name the action explicitly.")
+        }
         // X uses the same "Post" label on the timeline and inside an editor. The
         // timeline exception must never apply to a draft or to a guessed model action.
         val openingComposer = target != null && path == Paths.FAST && DraftCommands.isCompose(clause) &&

@@ -112,7 +112,7 @@ object ScreenQuestions {
             node.enabled && node.role in setOf("button", "tab", "item", "text") && node.label.length <= 48 &&
                 !sensitive.containsMatchIn(node.label) && !sensitive.containsMatchIn(node.contentDescription) &&
                 !sensitive.containsMatchIn(node.resourceId.replace('_', ' ')) &&
-                !WriteActionSafeguard.requiresConfirm(AgentAction.Tap(node.id), snap.nodes) &&
+                !WriteActionSafeguard.requiresExplicitRequest(AgentAction.Tap(node.id), snap.nodes) &&
                 unique[node.label.lowercase()] == 1
         }
         if (allowed.isEmpty()) {

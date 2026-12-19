@@ -243,7 +243,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
         }
         if (node.selected && node.role == "tab") return ExecResult(true, node.label)
         if (clickNode(handle)) return ExecResult(true, node.label)
-        if (node.clickable || WriteActionSafeguard.requiresConfirm(action, nodes)) {
+        if (node.clickable || WriteActionSafeguard.requiresExplicitRequest(action, nodes)) {
             return ExecResult(false, "The app did not accept that tap.")
         }
         // Clock's "ALARM" label is a non-clickable child of the tab.
@@ -254,7 +254,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
             if (ancestor.isClickable) {
                 val control = nodes.singleOrNull { liveKeys[it.sourceKey] == ancestor }
                 val allowed = control != null && control.enabled && control.clickable && !ManualScreens.manualControl(control) &&
-                    !WriteActionSafeguard.requiresConfirm(AgentAction.Tap(control.id), nodes) &&
+                    !WriteActionSafeguard.requiresExplicitRequest(AgentAction.Tap(control.id), nodes) &&
                     !WriteActionSafeguard.isPayment(control)
                 val clicked = allowed && ancestor.isVisibleToUser && clickNode(ancestor)
                 runCatching { ancestor.recycle() }
