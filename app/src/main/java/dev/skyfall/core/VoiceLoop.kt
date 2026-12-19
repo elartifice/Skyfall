@@ -9,8 +9,8 @@ object VoiceLoop {
 
     private val punctuation = Regex("""[\s\p{Zs},.?!¡¿…。]+""")
     private val stopPhrase = Regex(
-        """(?:please )?(?:stop(?: it| that| stop)?|cancel(?: it| that| cancel)?)(?: please)?|""" +
-            """(?:por favor )?(?:para|cancelar|cancela(?: eso| esto| cancela)?|canc[eé]lal[oa]|p[áa]ral[oa])(?: por favor)?""",
+        """(?:please )?(?:stop(?: listening| it| that| stop)?|cancel(?: it| that| cancel)?)(?: please)?|""" +
+            """(?:por favor )?(?:para|deja de escuchar|cancelar|cancela(?: eso| esto| cancela)?|canc[eé]lal[oa]|p[áa]ral[oa])(?: por favor)?""",
     )
 
     fun isStop(utterance: String): Boolean =

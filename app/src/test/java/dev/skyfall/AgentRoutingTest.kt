@@ -170,6 +170,9 @@ class AgentRoutingTest {
     @Test
     fun voiceLoopStopsOnStopOrParaAndAfterThirtySecondsQuiet() {
         assertTrue(VoiceLoop.isStop("stop"))
+        assertTrue(VoiceLoop.isStop("Please stop listening."))
+        assertTrue(VoiceLoop.isStop("Deja de escuchar"))
+        assertFalse(VoiceLoop.isStop("Type stop listening"))
         assertTrue(VoiceLoop.isStop("Para."))
         assertFalse(VoiceLoop.isStop("stopwatch"))
         assertTrue(VoiceLoop.isSilence(6))
