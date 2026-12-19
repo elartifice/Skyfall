@@ -543,10 +543,20 @@ class SkyfallAgent(
     }
 
     private suspend fun awaitNextClause(nextClause: String) {
+        // Outside the 2s fast-path budget. Clock and Settings can take longer
+        // than that before the next control is in the tree.
+        val deadline = System.nanoTime() + 6_000_000_000L
         delay(120)
-        awaitCheck { nodes ->
-            nodes.isNotEmpty() && (FastPath.isScreenQuestion(nextClause) || FastPath.match(nextClause, nodes) != null)
-        }
+        do {
+            if (signals.stopped()) return
+            val nodes = port.captureTree()
+            if (nodes.isNotEmpty() &&
+                (FastPath.isScreenQuestion(nextClause) || FastPath.match(nextClause, nodes) != null)
+            ) {
+                return
+            }
+            delay(200)
+        } while (System.nanoTime() < deadline)
     }
 
     private suspend fun routeWithAndy(

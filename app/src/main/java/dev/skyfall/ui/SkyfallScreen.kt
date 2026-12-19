@@ -55,6 +55,7 @@ fun SkyfallScreen() {
         )
     }
     var command by rememberSaveable { mutableStateOf("") }
+    val seeded by MainActivity.pendingCommand
     var dictateAfterGrant by remember { mutableStateOf(false) }
     var allowSystemSpeech by remember { mutableStateOf(runtime.prefs.allowSystemSpeech) }
     var seenMicPrompt by remember { mutableIntStateOf(0) }
@@ -88,6 +89,9 @@ fun SkyfallScreen() {
 
     LaunchedEffect(heard, listening) {
         if (listening || heard.isNotEmpty()) command = heard
+    }
+    LaunchedEffect(seeded) {
+        if (seeded.isNotBlank()) command = seeded
     }
     LaunchedEffect(runs.firstOrNull()?.utterance, listening, busy) {
         val latest = runs.firstOrNull()?.utterance

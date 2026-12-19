@@ -199,7 +199,7 @@ object FastPath {
             val tab = winners.singleOrNull { it.node.role == "tab" }
             return tab?.node
         }
-        return winners.first().node
+        return winners.maxBy { if (it.node.clickable || it.node.editable) 1 else 0 }.node
     }
 
     /** "write a post on X saying …" is open, then compose, then draft. Publication needs its own command. */

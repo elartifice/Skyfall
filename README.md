@@ -2,6 +2,10 @@
 
 Skyfall is a Kotlin app for controlling Android by voice, tested on a Pixel 8 Pro. You can open a WhatsApp chat, dictate a draft or ask what is on screen.
 
+![Demo](docs/skyfall-demo.gif)
+
+The short demo under `docs/` is the fast path on an emulator: a command to set a 7:15 alarm, the Clock screen after that alarm exists, and a command to open Bluetooth settings. Idle gaps were cut. See [Demo notes](#demo-notes).
+
 Try the [six everyday Pixel journeys](docs/critical-user-journeys.md) for messaging, alarms, Maps, Calendar, Wi-Fi and a workout. See the [design and acceptance criteria](SPEC.md) for what each check measures.
 
 ## Install a test build
@@ -40,13 +44,15 @@ Open **Settings → Check for updates** to check for a newer signed release. And
 
 Keep the phone unlocked and the relevant screen visible. App versions, language and accessibility labels affect which controls Skyfall can identify. Watch the floating pill. **Fast** means built-in rules handled the command, **Local** means Andy-Select ran, and **Gemini** or **Cloud** means a hosted request started.
 
-## Architecture
+## How it works
 
 1. Parse individual commands, preserving dictated text. Use Android intents for known app screens and accessibility for visible controls.
 2. Run Andy-Select locally for unresolved navigation, scoring up to 40 relevant controls from a larger screen snapshot. Low confidence or a handoff stops the action. The model cannot supply draft text or authorize a guarded action.
 3. Answer screen questions locally where possible. Optional vision can answer visual questions or suggest a visible control if you separately enable navigation hints.
 
 ### When an action runs
+
+The fast path matches open, tap, type, scroll, and back against the accessibility tree before any model runs. After a clause succeeds it waits briefly for the next screen, outside the two-second fast-path budget.
 
 Opening chats, typing and adjusting a time picker happen immediately. Explicitly named local actions, including Delete, can also run immediately. Skyfall blocks recognized payment actions. These checks rely on labels supplied by the app. Avoid sensitive workflows.
 
@@ -56,7 +62,11 @@ Recognized outbound actions such as Send, Post, reactions and direct Maps search
 
 The APK excludes the [Andy-Select v2 2B weights](https://huggingface.co/corbanyax/andy-select-v2-2b-GGUF) (about 1.3 GB). The llama.cpp backend runs on four CPU threads with a 4,096-token context. It requires ARM64 dot product and i8mm support. The Pixel 8 Pro supports both.
 
-## Build
+## Status
+
+Experimental. The demo is the deterministic fast path on an emulator, not a phone, and not the on-device model. Loading Andy-Select and measuring a step still has to happen on an arm64 phone. That measurement is pending.
+
+## Quick start
 
 Use a full Git checkout with its history. Gradle computes the version from the commit count and rejects a single-commit shallow clone. Install Java 17+, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1. The first build clones llama.cpp `b13465` into the ignored `third_party/` directory and cross-compiles the ARM64 JNI library.
 
@@ -80,6 +90,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 Use a separate test device for debug builds. Debug APKs use a local signing key and cannot replace a GitHub release in place. See [Updates](#updates).
 
 On first launch, follow the accessibility setup or tap **Skip** to open the chat. To enable the service later, go to **Settings → Turn on Skyfall** and allow **Skyfall** in Android’s accessibility settings. Drag the floating pill to move it.
+
+`adb shell am start -n dev.skyfall/.ui.MainActivity --es command 'Open Clock and tap Add alarm'` fills the chat composer. That is there because some emulator IMEs drop characters from `adb input text`.
 
 ### Download Andy-Select v2 2B
 
@@ -118,7 +130,26 @@ adb shell "cat /data/local/tmp/andy-select-v2-2b-Q4_K_M.gguf | run-as dev.skyfal
 
 Reopen Skyfall. It checks the file size and SHA-256 before loading the model on the CPU. If the file fails verification, download it again from the linked model repository.
 
-## Run the five commands
+## Demo notes
+
+Recorded on an API 35 Google APIs emulator (`sdk_gphone64_x86_64`, 720×1280) with no KVM, so the emulator is on TCG and SwiftShader. The clip is the emulator window plus one Clock framebuffer still, from the control screen this branch's chat composer replaces. `adb shell screenrecord` captured the Skyfall UI earlier in the session, then started returning zero frames, so the file in `docs/` is not a single `screenrecord` take.
+
+What the file shows, in order:
+
+1. Skyfall with the command `Open Clock and tap Add alarm and tap 7 and tap 15 and tap OK`, Accessibility on, fast path idle.
+2. Clock's alarm list after that command had run: 8:30 AM, 9:00 AM, and **7:15 PM**. The picker uses the device's current AM/PM. The emulator was in the afternoon, so 7:15 landed as PM. This frame is a real `screencap` of Clock. The emulator window did not composite Clock's surface during the window recording, which is why it is a still.
+3. Skyfall with the command `Open Settings and tap Connected devices and tap Connection preferences and tap Bluetooth and tap Use Bluetooth`.
+
+Idle time between those shots was removed. The caption on the video says so. Nothing was sped up past cutting those gaps.
+
+What this pass did not capture:
+
+- The Bluetooth switch actually flipping. The command is the fast-path route (Settings → Connected devices → Connection preferences → Bluetooth → Use Bluetooth). The settings UI was not in the recording before the display pipeline stopped producing frames.
+- A post being composed. The X app (ARM, via the emulator's native bridge) and Chrome on x.com both stopped on the logged-out welcome or a blank page. `ComposerActivity`, `twitter://post`, and `https://x.com/intent/tweet` did not show a compose box. A username field was not used as a substitute. The on-device model was not loaded.
+
+The pass/kill bar for the five benchmark commands is in [SPEC.md](SPEC.md).
+
+## Benchmark
 
 Say them, or type them in the chat, with the phone unlocked:
 

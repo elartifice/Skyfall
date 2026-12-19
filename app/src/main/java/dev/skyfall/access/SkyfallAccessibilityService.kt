@@ -2,22 +2,26 @@ package dev.skyfall.access
 
 import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityService.GestureResultCallback
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import dev.skyfall.SkyfallApp
-import android.provider.AlarmClock
-import android.net.Uri
 import androidx.core.net.toUri
-import android.provider.CalendarContract
-import android.os.Build
-import android.graphics.Rect
+import dev.skyfall.SkyfallApp
 import dev.skyfall.core.AgentAction
 import dev.skyfall.core.CalendarDraft
 import dev.skyfall.core.AppHints
@@ -37,10 +41,16 @@ import dev.skyfall.core.UiTreeCompactor
 import dev.skyfall.core.WriteActionSafeguard
 import dev.skyfall.runtime.SkyfallRuntime
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 class SkyfallAccessibilityService : AccessibilityService() {
+    // Gesture callbacks must not be delivered on the main looper: the agent
+    // runs there, and waiting for the callback on that same thread deadlocks.
+    private val gestures = HandlerThread("skyfall-gesture").also { it.start() }
+    private val gestureHandler = Handler(gestures.looper)
     private var liveKeys = mapOf<Int, AccessibilityNodeInfo>()
     private var connected = false
     private var manualPackage: String? = null
@@ -263,7 +273,43 @@ class SkyfallAccessibilityService : AccessibilityService() {
             parent = ancestor.parent
             runCatching { ancestor.recycle() }
         }
+        // Bottom tabs often ignore ACTION_CLICK. A short tap at the node's
+        // center still lands.
+        if (tapAt(handle)) return ExecResult(true, node.label)
         return ExecResult(false, "tap failed: ${node.label}")
+    }
+
+    private fun tapAt(node: AccessibilityNodeInfo): Boolean {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.width() <= 0 || rect.height() <= 0) return false
+        val x = rect.centerX().toFloat()
+        val y = rect.centerY().toFloat()
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x, y + 1f)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 80)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val done = CountDownLatch(1)
+        var completed = false
+        val accepted = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    completed = true
+                    done.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    done.countDown()
+                }
+            },
+            gestureHandler,
+        )
+        if (!accepted) return false
+        done.await(1500, TimeUnit.MILLISECONDS)
+        return completed
     }
 
     private fun clickNode(node: AccessibilityNodeInfo): Boolean =
