@@ -2,7 +2,7 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
-## Diagnosing Gemini and WhatsApp on 0.1.20
+## Diagnosing Gemini and WhatsApp on 0.1.21
 
 1. In **Settings → Vision**, select Gemini and check the model. An empty model setting now uses Gemini 3.5 Flash-Lite. A saved model ID stays selected. Choose **Custom model ID** to inspect or edit an unlisted ID.
 2. With your own key, tap **Test Gemini** once. It sends a generated blue square and one short question to Google. The test can incur API charges. It does not collect the current screen or contacts. A successful response verifies that the key and model can answer this image question. It does not test Android screen capture.

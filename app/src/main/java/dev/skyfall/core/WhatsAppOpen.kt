@@ -2,6 +2,10 @@ package dev.skyfall.core
 
 /** Identify one chat for navigation. A malformed lookup must never become an app name or a model prompt. */
 object WhatsAppOpen {
+    // Java 21's default word boundary can split María into Marí + the preposition "a".
+    // Match Unicode letters and combining marks consistently on Android and desktop Java.
+    private const val START = """(?<![\p{L}\p{M}\p{N}_])"""
+    private const val END = """(?![\p{L}\p{M}\p{N}_])"""
     private const val APP = """(?:what'?s ?app|wasap|gu[aá]sap)"""
     private const val FIND = """(?:search(?: for)?|look up|look for|find|busca(?:r)?|b[uú]scame|encuentra|encontrar|localiza)"""
     private const val OPEN = """(?:open(?: up)?|go to|take me to|show(?: me)?|pull up|abre|abrir|[aá]breme|ve a|ir a|mu[eé]strame|mostrar)"""
@@ -16,25 +20,25 @@ object WhatsAppOpen {
     private val question = Regex("""^(?:(?:can|could|would) you|(?:me )?(?:puedes|podr[ií]as)) """)
     private val verb = Regex("""^$VERB """)
     private val search = Regex("""^$FIND """)
-    private val app = Regex("""\b$APP\b""")
+    private val app = Regex("""${START}${APP}$END""")
     private val appOnly = Regex("""(?:$VERB )?(?:(?:my|mi) )?$APP""")
     private val appFirst = Regex("""^(?:$WHERE )?(?:(?:my|mi) )?$APP[,:]? """)
     private val appLast = Regex(""" $WHERE (?:(?:my|mi) )?$APP$""")
     private val spanishPossessive = Regex("""^(?:el |mi )?$APP de """)
     private val possessive = Regex("""'s $APP$""")
-    private val appInside = Regex(""" (?:(?:$WHERE|de) )?$APP (?=$PREP |$NOUN\b)""")
+    private val appInside = Regex(""" (?:(?:$WHERE|de) )?$APP (?=$PREP |${NOUN}$END)""")
     private val continuation = Regex("""^(?:(?:and then|and|then|y luego|y|despu[eé]s) )?$VERB """)
     private val objectPrefix = Regex("""^(?:$ARTICLE )?$NOUN (?:$PREP )?""")
     private val byName = Regex("""^(?:(?:the|my) name|(?:el|mi) nombre(?: de)?|(?:the )?person (?:named|called)) """)
     private val objectSuffix = Regex("""(?:'s| s)? $NOUN$""")
     private val searchThenOpen = Regex(""" (?:and open (?:it|the chat|the conversation)|y abre (?:el chat|la conversaci[oó]n))$""")
     private val notName = Regex(
-        """\b(?:new|chats|calls|archived|settings|updates|business|search|contacts|tap|press|click|select|""" +
+        """$START(?:new|chats|calls|archived|settings|updates|business|search|contacts|tap|press|click|select|""" +
             """type|write|send|call|delete|swipe|scroll|reply|add|block|post|go|open|launch|show|find|look|""" +
             """do|don't|not|never|no|or|and|then|on|in|to|for|with|my|a|the|un|una|mi|en|con|por|""" +
             """name|nombre|person|persona|named|called|llamad[oa]|saying|diciendo|without|sin|is|es|""" +
             """nuevo|nueva|ajustes|archivados|llamadas|contactos|buscar|abrir|enviar|envía|manda|""" +
-            """escribe|escribir|borra|elimina|pulsa|luego|después|favor|$APP|$NOUN)\b""",
+            """escribe|escribir|borra|elimina|pulsa|luego|después|favor|$APP|$NOUN)$END""",
     )
     private val ui = Regex(
         """(?:$ARTICLE )?(?:new chat|new group|chats|calls|updates|communities|archived|favorites|unread|all|""" +
@@ -42,9 +46,9 @@ object WhatsAppOpen {
             """comunidades|archivados|favoritos|no leídos|todos|buscar|ajustes|contactos)""",
     )
     private val appWords = Regex(
-        """\b(?:google|android|play|store|maps|clock|alarms?|stopwatch|timer|settings|camera|calendar|""" +
+        """$START(?:google|android|play|store|maps|clock|alarms?|stopwatch|timer|settings|camera|calendar|""" +
             """messages|photos|gmail|youtube|skyfall|app|apps|wi-?fi|bluetooth|mapas|reloj|alarmas?|""" +
-            """cronómetro|temporizador|configuraci[oó]n|c[aá]mara|calendario|mensajes|fotos|aplicaci[oó]n)\b""",
+            """cronómetro|temporizador|configuraci[oó]n|c[aá]mara|calendario|mensajes|fotos|aplicaci[oó]n)$END""",
     )
 
     private fun normalize(command: String): String {

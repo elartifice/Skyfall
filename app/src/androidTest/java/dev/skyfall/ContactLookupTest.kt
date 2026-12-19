@@ -14,7 +14,9 @@ import android.provider.ContactsContract.RawContacts
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.skyfall.access.DeviceContacts
+import dev.skyfall.core.SpokenContacts
 import dev.skyfall.core.SpokenContacts.Person
+import dev.skyfall.core.WhatsAppOpen
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +26,19 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ContactLookupTest {
+    @Test
+    fun androidWordBoundariesKeepAccentedNamesTogether() {
+        val saved = listOf(Person(1, "Ana-María O’Neil"), Person(2, "Marc Sanz López"))
+        for ((words, expected) in listOf(
+            "Find Ana-María O’Neil on WhatsApp" to saved[0],
+            "Abre el chat de WhatsApp con Marc Sanz López" to saved[1],
+            "Open the WhatsApp chat with Mark San Lopez" to saved[1],
+        )) {
+            val name = requireNotNull(WhatsAppOpen.recipient(words, false))
+            assertTrue(SpokenContacts.candidates(name, saved) == listOf(expected))
+        }
+    }
+
     @Test
     fun spokenNameReturnsRealContactIdsAndPreservesAmbiguity() {
         assumeTrue("Opt in with -e skyfallContactsFixture true",
