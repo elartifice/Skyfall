@@ -14,6 +14,7 @@ class WhatsAppContactJourneyTest {
     private val body = "I’ll be there at 5."
     private val message = "Tell $spoken on WhatsApp $body"
     private val correction = AgentAction.OpenApp("WhatsApp")
+    private val newChat = AgentAction.Tap(4)
     private val search = AgentAction.Type(3, saved.name)
     private val write = AgentAction.Type(8, body)
 
@@ -27,6 +28,22 @@ class WhatsAppContactJourneyTest {
             assertFalse(invalid.run(command).last().executed)
             assertTrue(invalid.actions.isEmpty() && invalid.lookups.isEmpty() && invalid.profiles.isEmpty())
         }
+    }
+
+    @Test fun diagnosticsIdentifyWhichLocalContactCheckFailed() = runBlocking {
+        val denied = Phone(people = null, launched = true)
+        val missing = Phone(people = emptyList(), launched = true)
+        val ambiguous = Phone(people = listOf(saved, saved.copy(id = 123)), launched = true)
+        val invalid = Phone(launched = true)
+        val steps = listOf(
+            denied.run(open).single(), missing.run(open).single(), ambiguous.run(open).single(),
+            invalid.run("Search for Marc or Ana").single(),
+        )
+        assertEquals(listOf(Failure.CONTACTS_UNAVAILABLE, Failure.CONTACT_NOT_FOUND,
+            Failure.CONTACT_AMBIGUOUS, Failure.CONTACT_REQUEST), steps.map { it.failure })
+        val exported = LogExport.toJson(listOf(CommandRun("id", open, steps, false, 1L)), emptyList(), "CPU")
+        for (step in steps) assertTrue(exported.contains(requireNotNull(step.failure).name))
+        for (privateText in listOf("Marc", "Mark", "Ana", "Lopez", "López")) assertFalse(exported.contains(privateText))
     }
 
     @Test fun confirmsTheResolvedNameBeforeOpeningItsProfileFromHome() = runBlocking {
@@ -55,6 +72,71 @@ class WhatsAppContactJourneyTest {
         assertTrue(steps.all { it.executed })
         assertTrue(steps.last().forReview)
         assertTrue(phone.previews.last().contains(saved.name))
+    }
+
+    @Test fun profileLandingOnChatsOpensTheVisiblePersonBesideAnIdleAiPrompt() = runBlocking {
+        val phone = Phone(profileOnChats = true, inlinePrompt = true, visible = listOf(saved.name))
+        val steps = phone.run(open)
+        assertTrue(steps.all { it.executed })
+        assertEquals(listOf(saved), phone.profiles)
+        assertEquals(listOf(correction), phone.holds)
+        assertEquals(listOf(AgentAction.Tap(10)), phone.actions)
+        assertEquals(saved.name, phone.thread)
+        assertEquals("", phone.query)
+        assertEquals("", phone.draft)
+    }
+
+    @Test fun newChatPickerSearchesOnlyTheConfirmedNameBeforeOpeningOrDrafting() = runBlocking {
+        for (profileOnChats in listOf(false, true)) {
+            val phone = Phone(profile = profileOnChats, profileOnChats = profileOnChats, inlinePrompt = true)
+            val steps = phone.run(if (profileOnChats) open else message)
+            val navigation = listOf(newChat, AgentAction.Tap(2), search, AgentAction.Tap(20))
+            assertEquals(listOf(saved), phone.profiles)
+            assertTrue(steps.all { it.executed })
+            assertEquals(saved.name, phone.query)
+            assertEquals(saved.name, phone.thread)
+            if (profileOnChats) {
+                assertEquals(navigation, phone.actions)
+                assertEquals(listOf(correction, search), phone.holds)
+                assertEquals("", phone.draft)
+                assertFalse(steps.last().forReview)
+            } else {
+                assertEquals(listOf(correction) + navigation + write, phone.actions)
+                assertEquals(listOf(correction, search, write), phone.holds)
+                assertEquals(body, phone.draft)
+                assertTrue(steps.last().forReview)
+            }
+        }
+    }
+
+    @Test fun pickerRejectsUnverifiedNavigationAndNonSearchPrompts() = runBlocking {
+        for (wrongScreen in listOf(true, false)) {
+            val phone = Phone(profileOnChats = true, inlinePrompt = true)
+            if (wrongScreen) phone.pickerTitle = "New call" else phone.pickerHint = "Ask Meta AI or Search"
+            val last = phone.run(message).last()
+            assertFalse(last.executed)
+            assertEquals(Failure.WHATSAPP_SEARCH_UNAVAILABLE, last.failure)
+            assertEquals(if (wrongScreen) listOf(newChat) else listOf(newChat, AgentAction.Tap(2)), phone.actions)
+            assertEquals(listOf(correction), phone.holds)
+            assertNull(phone.thread)
+            assertEquals("", phone.query)
+            assertEquals("", phone.draft)
+        }
+    }
+
+    @Test fun ambiguousPickerResultsOrChangedThreadCannotReceiveTheDraft() = runBlocking {
+        val duplicate = Phone(profileOnChats = true, inlinePrompt = true, results = listOf(saved.name, saved.name))
+        val searched = listOf(newChat, AgentAction.Tap(2), search)
+        assertEquals(Failure.WHATSAPP_RESULT_UNVERIFIED, duplicate.run(message).last().failure)
+        assertEquals(searched, duplicate.actions)
+        assertNull(duplicate.thread)
+        assertEquals("", duplicate.draft)
+
+        val changed = Phone(profileOnChats = true, inlinePrompt = true).apply { arrivalTitle = "Other person" }
+        assertEquals(Failure.WHATSAPP_THREAD_UNVERIFIED, changed.run(message).last().failure)
+        assertEquals(searched + AgentAction.Tap(20), changed.actions)
+        assertEquals(listOf(correction, search), changed.holds)
+        assertEquals("", changed.draft)
     }
 
     @Test fun aVisibleChatOpensButItsHeaderAloneCannotAuthorizeALaterDraft() = runBlocking {
@@ -156,6 +238,8 @@ class WhatsAppContactJourneyTest {
         val visible: List<String> = emptyList(),
         val results: List<String> = listOf(saved.name),
         var launched: Boolean = false,
+        val profileOnChats: Boolean = false,
+        val inlinePrompt: Boolean = false,
     ) : DevicePort, RunSignals, ActionModel {
         val lookups = mutableListOf<String>()
         val profiles = mutableListOf<Person>()
@@ -168,6 +252,9 @@ class WhatsAppContactJourneyTest {
         var thread: String? = null
         var query = ""
         var draft = ""
+        var pickerTitle = "New chat"
+        var pickerHint = "Search"
+        private var picker = false
         private var searching = false
         private val agent = SkyfallAgent(this, this, NoVision, this, settle = false)
 
@@ -187,7 +274,7 @@ class WhatsAppContactJourneyTest {
             assertEquals(saved, person)
             if (profile) {
                 launched = true
-                thread = arrivalTitle ?: person.name
+                thread = if (profileOnChats) null else arrivalTitle ?: person.name
             }
             return profile
         }
@@ -213,17 +300,27 @@ class WhatsAppContactJourneyTest {
                 )
             }
             return buildList {
-                add(node(1, "TabBarButton_Chats", "Chats").copy(selected = true))
-                if (searching) add(field(3, "search_input", query))
-                else add(node(2, "menuitem_conversations_search", "Search").copy(clickable = true))
+                if (picker) {
+                    add(node(1, "contact_picker_toolbar", pickerTitle))
+                    if (searching) add(field(3, "search_src_text", query).copy(contentDescription = pickerHint))
+                    else add(node(2, "action_search", "Search").copy(clickable = true))
+                    if (!searching) return@buildList
+                } else {
+                    add(node(1, "TabBarButton_Chats", "Chats").copy(selected = true))
+                    if (inlinePrompt) {
+                        add(field(5, "search_input", "").copy(focused = false, contentDescription = "Ask Meta AI or Search"))
+                        add(node(4, "new_chat_fab", "New chat").copy(clickable = true))
+                    } else if (searching) add(field(3, "search_input", query))
+                    else add(node(2, "menuitem_conversations_search", "Search").copy(clickable = true))
+                }
                 if (searching && query.isEmpty()) return@buildList
                 val rows = if (searching) results else visible
                 rows.forEachIndexed { index, title ->
                     val id = (if (searching) 20 else 10) + 2 * index
                     val y = 100 + 100 * index
-                    add(node(id, "contact_row_container", "").copy(
+                    add(node(id, if (picker) "contactpicker_row_container" else "contact_row_container", "").copy(
                         clickable = true, bounds = Bounds(0, y, 400, y + 90), role = "item"))
-                    add(node(id + 1, "conversations_row_contact_name", title).copy(
+                    add(node(id + 1, if (picker) "contactpicker_row_name" else "conversations_row_contact_name", title).copy(
                         bounds = Bounds(50, y + 10, 350, y + 60)))
                 }
             }
@@ -235,6 +332,7 @@ class WhatsAppContactJourneyTest {
             actions += fresh
             when (fresh) {
                 correction -> launched = true
+                newChat -> picker = true
                 AgentAction.Tap(2) -> searching = true
                 AgentAction.Tap(10) -> thread = arrivalTitle ?: visible.first()
                 AgentAction.Tap(20) -> thread = arrivalTitle ?: results.first()

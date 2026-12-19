@@ -214,6 +214,9 @@ data class StepLog(
     val raw: String = "",
     val parsed: String = "",
     val forReview: Boolean = false,
+    val failure: Failure? = null,
+    val visionUse: VisionUse? = null,
+    val vision: VisionTrace? = null,
 )
 
 data class ScreenHeader(
@@ -246,6 +249,8 @@ data class VisionAnswer(
     val text: String,
     val totalMs: Long,
     val error: String? = null,
+    val failure: Failure? = null,
+    val trace: VisionTrace? = null,
 )
 
 interface DevicePort {

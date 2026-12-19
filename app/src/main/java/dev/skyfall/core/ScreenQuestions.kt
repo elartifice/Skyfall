@@ -125,7 +125,15 @@ object ScreenQuestions {
             else -> null
         }
         val text = if (error == null && control != null) "Try “${control.label}”. No tap made." else ""
-        return answerStep(command, stepIndex, Paths.VLM, text, error, response.totalMs)
+        val failure = when {
+            error == null -> null
+            error == "stopped" -> Failure.CANCELLED
+            response.error != null -> response.failure ?: Failure.INVALID_RESPONSE
+            else -> Failure.UNVERIFIED_HINT
+        }
+        return answerStep(command, stepIndex, Paths.VLM, text, error, response.totalMs).copy(
+            failure = failure, visionUse = VisionUse.NAVIGATION_HINT, vision = response.trace,
+        )
     }
 
     private suspend fun ask(vision: VisionFallback, question: String): VisionAnswer = try {
@@ -134,7 +142,7 @@ object ScreenQuestions {
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        VisionAnswer("", 0, "I couldn’t read the screenshot.")
+        VisionAnswer("", 0, "I couldn’t read the screenshot.", Failure.INVALID_RESPONSE)
     }
 
     private fun answerStep(
@@ -190,13 +198,23 @@ object ScreenQuestions {
             else -> return result(error = "I can describe this screen. Try “What’s on my screen?”")
         }
         if (!vision.configured) return result(error = "I need a vision key in Settings to read the image.")
+            .copy(failure = Failure.NO_KEY)
 
         path = Paths.VLM
         signals.overlay("Vision fallback", clause, null)
         val response = ask(vision, clause)
         if (signals.stopped()) return result(error = "stopped", elapsed = response.totalMs)
+            .copy(failure = Failure.CANCELLED, visionUse = VisionUse.SCREEN_QUESTION)
         val text = response.text.trim()
         val error = response.error ?: if (AnswerText.isEcho(text, clause)) "No answer from vision." else null
-        return result(text, error, response.totalMs)
+        return result(text, error, response.totalMs).copy(
+            failure = when {
+                error == null -> null
+                response.error != null -> response.failure ?: Failure.INVALID_RESPONSE
+                else -> Failure.ECHO
+            },
+            visionUse = VisionUse.SCREEN_QUESTION,
+            vision = response.trace,
+        )
     }
 }

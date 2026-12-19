@@ -96,7 +96,7 @@
     <string name="section_vision">Visión</string>
     <string name="section_updates">Actualizaciones</string>
     <string name="section_developer">Desarrollo</string>
-    <string name="developer_body">Estos detalles pueden incluir texto privado de la pantalla. Al copiar el diagnóstico, solo se guardan en el portapapeles los tipos de paso, las rutas, los tiempos y los resultados.</string>
+    <string name="developer_body">Estos detalles pueden incluir texto privado. Los diagnósticos copiados incluyen rutas, tiempos, resultados, códigos de error y modelos de visión conocidos. Excluyen órdenes, texto de pantalla y claves.</string>
     <string name="developer_prompt">Prompt</string>
     <string name="developer_raw">Salida en bruto</string>
     <string name="developer_parsed">Interpretado</string>
@@ -124,7 +124,7 @@
     <string name="provider_gemini">Gemini</string>
     <string name="provider_openai">Compatible con OpenAI</string>
     <string name="api_key">Clave de API</string>
-    <string name="model_gemini_hint">Modelo (por defecto gemini-2.5-flash)</string>
+    <string name="model_gemini_hint">ID del modelo (por defecto gemini-3.5-flash-lite)</string>
     <string name="model_openai_hint">Modelo (por defecto gpt-4o-mini)</string>
     <string name="base_url">URL base</string>
     <string name="check_updates">Buscar actualizaciones</string>
@@ -163,4 +163,12 @@
     <string name="command_model_failed">El modelo local no se pudo iniciar. Revisa los ajustes de Skyfall.</string>
     <string name="command_model_starting">El modelo local se está iniciando. Inténtalo en un momento.</string>
     <string name="mic_start_failed">Abre Skyfall para volver a iniciar el micrófono.</string>
+    <string name="gemini_model">Modelo de Gemini</string>
+    <string name="gemini_custom">ID de modelo personalizado</string>
+    <string name="gemini_test">Probar Gemini</string>
+    <string name="gemini_testing">Probando Gemini…</string>
+    <string name="gemini_test_ok">Gemini reconoció la imagen en %1$d ms.</string>
+    <string name="gemini_test_unverified">Gemini respondió, pero no identificó la imagen de prueba.</string>
+    <string name="gemini_test_failed">No se pudo completar la prueba de Gemini. Inténtalo otra vez.</string>
+    <string name="gemini_test_body">La prueba envía a Google un cuadrado azul y una pregunta sobre su color. No comparte tu pantalla ni tus contactos. La API puede tener un coste.</string>
 </resources>

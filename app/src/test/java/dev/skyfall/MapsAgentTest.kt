@@ -19,6 +19,12 @@ class MapsAgentTest {
         assertEquals(listOf("confirm" to search, "execute" to search), phone.events)
     }
 
+    @Test fun mapsSearchInsideWhatsAppIsNotAContactLookup() = runBlocking {
+        val phone = Phone(pkg = "com.whatsapp")
+        assertTrue(phone.agent.run(command).single().executed)
+        assertEquals(listOf("confirm" to search, "execute" to search), phone.events)
+    }
+
     @Test fun cancellingTheSearchNeverDispatches() = runBlocking {
         val phone = Phone(allow = false)
         val step = phone.agent.run(command).single()

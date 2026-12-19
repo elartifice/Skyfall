@@ -25,6 +25,8 @@ class WhatsAppSearchTest {
         editable = true, contentDescription = "Search",
     )
     private val query = field.copy(text = name, inputValue = name, contentDescription = "")
+    private val inline = field.copy(contentDescription = "Ask Meta AI or Search")
+    private val newChat = button.copy(id = 8, resourceId = "com.whatsapp:id/new_chat_fab", contentDescription = "New chat")
     private val section = base.copy(id = 4, text = "Chats", resourceId = "search_section_header", bounds = Bounds(0, 65, 500, 95))
     private val row = base.copy(
         id = 5, resourceId = "contact_row_container", text = "$name · Preview", role = "item", clickable = true,
@@ -110,6 +112,51 @@ class WhatsAppSearchTest {
         assertNull(NodeRebind.align(tap, before - field, fresh))
         assertEquals(tap, NodeRebind.align(tap, results, results))
         assertNull(NodeRebind.align(tap, results, results - query + field))
+    }
+
+    @Test fun idleCombinedPromptAllowsVisibleChatWithoutAllowingSearchOrTyping() {
+        val nodes = listOf(chats, inline, row, title)
+        val tap = AgentAction.Tap(row.id)
+        assertTrue(WhatsAppSearch.canSelectVisible(nodes))
+        assertEquals(tap, NodeRebind.align(tap, nodes, nodes))
+        assertNull(WhatsAppSearch.button(nodes))
+        assertNull(WhatsAppSearch.field(nodes, name))
+        assertNull(NodeRebind.align(AgentAction.Type(inline.id, name), nodes, nodes))
+        for (changed in listOf(
+            nodes - chats, nodes + section, nodes + field.copy(id = 12),
+            nodes - inline + inline.copy(focused = true), nodes - inline + inline.copy(inputValue = " "),
+            nodes - inline + inline.copy(text = name), nodes - inline + inline.copy(resourceId = "entry"),
+            nodes - inline + inline.copy(contentDescription = "Ask Meta AI"),
+            nodes - chats + chats.copy(resourceId = "TabBarButton_Calls"),
+        )) {
+            assertFalse(WhatsAppSearch.canSelectVisible(changed))
+            assertNull(NodeRebind.align(tap, nodes, changed))
+        }
+        assertNull(NodeRebind.align(tap, nodes, nodes - inline + field))
+        assertTrue(WhatsAppSearch.canSelectVisible(listOf(row, title)))
+        assertFalse(WhatsAppSearch.canSelectVisible(results))
+    }
+
+    @Test fun newChatRequiresIndependentChatsContextAndFreshUniqueButton() {
+        val nodes = listOf(chats, inline, newChat)
+        val tap = AgentAction.Tap(newChat.id)
+        assertEquals(tap, WhatsAppSearch.newChatButton(nodes))
+        assertEquals(tap, WhatsAppSearch.newChatButton(listOf(chats, newChat.copy(contentDescription = "Nuevo chat"))))
+        assertEquals(AgentAction.Tap(15), NodeRebind.align(tap, nodes, nodes - newChat + newChat.copy(id = 15)))
+        for (changed in listOf(
+            nodes - chats, nodes - chats + picker, nodes + section, nodes + newChat.copy(id = 15),
+            nodes - newChat + newChat.copy(resourceId = "fab"),
+            nodes - newChat + newChat.copy(contentDescription = "New call"),
+            nodes - newChat + newChat.copy(contentDescription = "New group", text = "New chat"),
+            nodes - newChat + newChat.copy(contentDescription = ""),
+            nodes - newChat + newChat.copy(enabled = false), nodes - newChat + newChat.copy(clickable = false),
+            nodes - newChat + newChat.copy(windowId = 12), nodes.map { it.copy(packageName = "com.whatsapp.w4b") },
+            nodes - inline + inline.copy(focused = true), nodes - inline + query,
+        )) {
+            assertNull(WhatsAppSearch.newChatButton(changed))
+            assertNull(NodeRebind.align(tap, nodes, changed))
+        }
+        assertNull(NodeRebind.align(tap, nodes, nodes - inline))
     }
 
     @Test fun revalidatesAtDispatchWithoutChangingOrdinaryWhatsAppCommands() {

@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +49,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -53,11 +57,15 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.skyfall.R
 import dev.skyfall.core.CommandRun
+import dev.skyfall.core.GeminiModel
+import dev.skyfall.model.VisionClient
+import dev.skyfall.model.testGemini
 import dev.skyfall.model.ModelStatus
 import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
 import dev.skyfall.voice.OfflineSpeechPack
 import dev.skyfall.voice.OfflineSpeechPack.Status
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 data class VisionDraft(
@@ -375,23 +383,21 @@ private fun VisionGroup(initial: VisionDraft, onVision: (VisionDraft) -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.api_key)) },
             visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
         )
-        OutlinedTextField(
-            value = model,
-            onValueChange = {
+        if (provider == SkyfallPrefs.PROVIDER_GEMINI) {
+            GeminiControls(model, key) {
                 model = it
                 push()
-            },
-            modifier = Modifier.fillMaxWidth(),
-            label = {
-                Text(stringResource(if (provider == SkyfallPrefs.PROVIDER_OPENAI) R.string.model_openai_hint else R.string.model_gemini_hint))
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions.Default,
-            shape = RoundedCornerShape(14.dp),
-        )
+            }
+        } else {
+            ModelInput(model, R.string.model_openai_hint) {
+                model = it
+                push()
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth().toggleable(
                 value = advice,
@@ -443,3 +449,92 @@ private fun phaseLabel(phase: ModelStatus.Phase): String = stringResource(
         ModelStatus.Phase.FAILED -> R.string.phase_failed
     },
 )
+
+@Composable
+private fun ModelInput(value: String, hint: Int, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(hint)) },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+    )
+}
+
+@Composable
+private fun GeminiControls(model: String, apiKey: String, onModel: (String) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val current = if (model.isBlank()) GeminiModel.default else GeminiModel.known(model)
+    var custom by remember { mutableStateOf(current == null) }
+    var expanded by remember { mutableStateOf(false) }
+    val customLabel = stringResource(R.string.gemini_custom)
+    val selected = if (custom) customLabel else current?.label ?: customLabel
+    val resolved = model.trim().ifBlank { GeminiModel.default.id }
+    val scope = rememberCoroutineScope()
+    val client = remember(apiKey, resolved) { VisionClient() }
+    DisposableEffect(client) { onDispose { client.cancel() } }
+    var testing by remember(client) { mutableStateOf(false) }
+    var result by remember(client) { mutableStateOf("") }
+
+    Text(stringResource(R.string.gemini_model), style = MaterialTheme.typography.titleMedium)
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Text(selected, modifier = Modifier.weight(1f))
+            Text("▾")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (option in GeminiModel.entries) {
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    onClick = {
+                        expanded = false
+                        custom = false
+                        onModel(option.id)
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(customLabel) },
+                onClick = {
+                    expanded = false
+                    custom = true
+                },
+            )
+        }
+    }
+    if (custom) ModelInput(model, R.string.model_gemini_hint, onModel)
+    Text(stringResource(R.string.gemini_test_body), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    OutlinedButton(
+        enabled = apiKey.isNotBlank() && !testing,
+        shape = RoundedCornerShape(14.dp),
+        onClick = {
+            testing = true
+            result = ""
+            val key = apiKey.trim()
+            scope.launch {
+                try {
+                    val answer = testGemini(context, resolved, key, client)
+                    result = when {
+                        answer.error != null -> answer.error + (answer.trace?.httpStatus?.let { " (HTTP $it)" } ?: "")
+                        answer.text.trim().trimEnd('.').equals("blue", true) ->
+                            context.getString(R.string.gemini_test_ok, answer.totalMs)
+                        else -> context.getString(R.string.gemini_test_unverified)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    result = context.getString(R.string.gemini_test_failed)
+                } finally {
+                    testing = false
+                }
+            }
+        },
+    ) { Text(stringResource(if (testing) R.string.gemini_testing else R.string.gemini_test)) }
+    if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodyMedium)
+}

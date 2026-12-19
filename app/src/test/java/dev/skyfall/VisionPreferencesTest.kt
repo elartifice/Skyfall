@@ -17,6 +17,21 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33], application = Application::class)
 class VisionPreferencesTest {
     @Test
+    fun blankGeminiDefaultsUpgradeWhileExplicitIdsAndKeysStayPut() {
+        val prefs = SkyfallPrefs(RuntimeEnvironment.getApplication())
+        val placeholder = UUID.randomUUID().toString()
+        prefs.saveVision("gemini", placeholder, "", "", false)
+        assertEquals("gemini-3.5-flash-lite", prefs.resolvedModel())
+        for (id in listOf("gemini-2.5-flash", "gemini-3.8-flash", "models/my-custom-id")) {
+            prefs.saveVision("gemini", placeholder, id, "", false)
+            val reopened = SkyfallPrefs(RuntimeEnvironment.getApplication())
+            assertEquals(id, reopened.resolvedModel())
+            assertTrue(placeholder == reopened.vlmApiKey)
+            assertFalse(reopened.navigationAdvice)
+        }
+    }
+
+    @Test
     fun upgradePreservesExistingVisionSettingsWithoutOptingIntoNavigation() {
         val app = RuntimeEnvironment.getApplication()
         val placeholder = UUID.randomUUID().toString()

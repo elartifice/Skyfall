@@ -1,6 +1,13 @@
 package dev.skyfall
 
 import dev.skyfall.core.AgentAction
+import dev.skyfall.core.Failure
+import dev.skyfall.core.GeminiModel
+import dev.skyfall.core.VisionTrace
+import dev.skyfall.core.VisionUse
+import dev.skyfall.core.LogExport
+import dev.skyfall.core.CommandRun
+import com.google.gson.JsonParser
 import dev.skyfall.core.NoVision
 import dev.skyfall.core.Paths
 import dev.skyfall.core.RunSignals
@@ -239,6 +246,42 @@ class ScreenQuestionsTest {
         assertFalse(error.detail.contains("sensitive"))
         vision.reply = { signals.stop = true; VisionAnswer("Blue", 100) }
         assertEquals("stopped", ask().detail)
+    }
+
+    @Test
+    fun diagnosticsSeparateCaptureProviderAndUnverifiedHintsWithoutExportingScreenData() = runBlocking {
+        val vision = RecordingVision().apply { navigationAdvice = true }
+        val privateText = "SensitiveTestData"
+        val phrase = "What color is that icon?"
+        suspend fun ask() = ScreenQuestions.answer(phrase, phrase, clock, 1, vision, signals)
+        vision.reply = { VisionAnswer("", 171, privateText, Failure.SCREENSHOT_UNAVAILABLE) }
+        val capture = ask()
+        vision.reply = {
+            VisionAnswer("", 171, privateText, Failure.ACCESS_DENIED, VisionTrace(true, GeminiModel.default, 403))
+        }
+        val denied = ask()
+        val command = "Find another time zone"
+        vision.reply = { VisionAnswer(privateText, 171, trace = VisionTrace(true, null, 200)) }
+        val hint = requireNotNull(ScreenQuestions.navigationAdvice(
+            command, command, ScreenSnap(listOf(node(1, "Clock"))), 1, vision, signals,
+        ))
+        assertEquals(VisionUse.NAVIGATION_HINT, hint.visionUse)
+        val run = CommandRun(privateText, privateText, listOf(capture, denied, hint), false, 1L)
+        val text = LogExport.toJson(listOf(run), emptyList(), "CPU")
+        for (sensitive in listOf(privateText, command, phrase, "Clock")) assertFalse(text.contains(sensitive))
+        val root = JsonParser.parseString(text).asJsonObject
+        assertEquals("skyfall-diagnostics-3", root["schema"].asString)
+        val steps = root["commands"].asJsonArray[0].asJsonObject["steps"].asJsonArray.map { it.asJsonObject }
+        assertEquals("SCREENSHOT_UNAVAILABLE", steps[0]["reason"].asString)
+        assertFalse(steps[0].has("httpStatus") || steps[0].has("provider"))
+        assertEquals("SCREEN_QUESTION", steps[1]["visionUse"].asString)
+        assertEquals("ACCESS_DENIED", steps[1]["reason"].asString)
+        assertEquals("gemini-3.5-flash-lite", steps[1]["model"].asString)
+        assertEquals(403, steps[1]["httpStatus"].asInt)
+        assertEquals("UNVERIFIED_HINT", steps[2]["reason"].asString)
+        assertEquals("NAVIGATION_HINT", steps[2]["visionUse"].asString)
+        assertEquals("custom", steps[2]["model"].asString)
+        assertEquals(200, steps[2]["httpStatus"].asInt)
     }
 
     private fun node(id: Int, label: String) = UiNode(id, "Button", label, "", true, false, false)

@@ -2,6 +2,24 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
+## Diagnosing Gemini and WhatsApp on 0.1.20
+
+1. In **Settings → Vision**, select Gemini and check the model. An empty model setting now uses Gemini 3.5 Flash-Lite. A saved model ID stays selected. Choose **Custom model ID** to inspect or edit an unlisted ID.
+2. With your own key, tap **Test Gemini** once. It sends a generated blue square and one short question to Google. The test can incur API charges. It does not collect the current screen or contacts. A successful response verifies that the key and model can answer this image question. It does not test Android screen capture.
+3. Use a test contact and allow **Settings → Contacts** in Skyfall. From the Chats tab say “Open the WhatsApp chat with Alex Rivera” or “Busca a Alex Rivera en WhatsApp.” Check the name during any correction preview and verify the actual conversation title. Try an off-screen contact and repeat with two contacts sharing a first name. Skyfall should stop on ambiguity. Chat lookup uses local contacts and Android accessibility. Gemini cannot open the conversation.
+4. If a command fails, look at its result in Skyfall and use **Settings → Developer → Copy diagnostics**. The local developer view can contain private text. Share only the copied diagnostics. The export excludes commands, names, API keys, custom model IDs and provider messages.
+
+| Diagnostic | What it means |
+| --- | --- |
+| `CONTACTS_UNAVAILABLE`, `CONTACT_NOT_FOUND`, `CONTACT_AMBIGUOUS` | Check contact permission, the saved name and possible duplicates, respectively. |
+| `WHATSAPP_SEARCH_UNAVAILABLE` | Skyfall could not verify a plain, empty search control. Try Chats or New chat with no query. |
+| `WHATSAPP_RESULT_UNVERIFIED`, `WHATSAPP_THREAD_UNVERIFIED` | Skyfall could not verify one result or the conversation that opened. |
+| `SCREENSHOT_UNAVAILABLE` | The request stopped before a screenshot could go to the provider. |
+| `KEY_REJECTED`, `APP_RESTRICTED`, `MODEL_UNAVAILABLE`, `RATE_LIMIT` | Check the key, Android app restrictions, model access or quota. An HTTP status appears when the provider returned one. |
+| `UNVERIFIED_HINT` | The returned hint could not be matched to one safe, visible control. No tap was made. |
+
+The emulator resolved Alex to Alex Rivera using real Android Contacts and reached the official WhatsApp welcome screen. Signed-in chat selection uses simulated screens in the automated tests. The Gemini test uses an in-memory server response in the test suite. Live API access depends on the user's own key and model.
+
 ## Messaging checks for 0.1.19
 
 On the Android 15 Pixel 8 Pro emulator `skyfall-dev-fast`, use fictional contacts and incoming SMS in Google Messages. Keep the emulator disconnected from real messaging accounts. Reactions can send a response. Use a short incoming text in an English one-to-one thread with an empty composer.

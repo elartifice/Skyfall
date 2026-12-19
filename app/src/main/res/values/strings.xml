@@ -96,7 +96,7 @@
     <string name="section_vision">Vision</string>
     <string name="section_updates">Updates</string>
     <string name="section_developer">Developer</string>
-    <string name="developer_body">These details can include private screen text. Copying diagnostics puts only step types, routes, timings and outcomes on the clipboard.</string>
+    <string name="developer_body">These details can include private screen text. Copied diagnostics include routes, timings, outcomes, error codes and known vision models. They exclude commands, screen text and keys.</string>
     <string name="developer_prompt">Prompt</string>
     <string name="developer_raw">Raw output</string>
     <string name="developer_parsed">Parsed</string>
@@ -124,7 +124,7 @@
     <string name="provider_gemini">Gemini</string>
     <string name="provider_openai">OpenAI-compatible</string>
     <string name="api_key">API key</string>
-    <string name="model_gemini_hint">Model (default gemini-2.5-flash)</string>
+    <string name="model_gemini_hint">Model ID (blank uses gemini-3.5-flash-lite)</string>
     <string name="model_openai_hint">Model (default gpt-4o-mini)</string>
     <string name="base_url">Base URL</string>
     <string name="check_updates">Check for updates</string>
@@ -163,4 +163,12 @@
     <string name="command_model_failed">The local model could not start. Check Skyfall settings.</string>
     <string name="command_model_starting">The local model is starting. Try again in a moment.</string>
     <string name="mic_start_failed">Open Skyfall to start the microphone again.</string>
+    <string name="gemini_model">Gemini model</string>
+    <string name="gemini_custom">Custom model ID</string>
+    <string name="gemini_test">Test Gemini</string>
+    <string name="gemini_testing">Testing Gemini…</string>
+    <string name="gemini_test_ok">Gemini recognized the test image in %1$d ms.</string>
+    <string name="gemini_test_unverified">Gemini responded but did not identify the test image.</string>
+    <string name="gemini_test_failed">Could not complete the Gemini test. Try again.</string>
+    <string name="gemini_test_body">The test sends a blue square and a color question to Google. It does not share your screen or contacts. API charges may apply.</string>
 </resources>

@@ -33,6 +33,7 @@ import dev.skyfall.core.AgentAction
 import dev.skyfall.core.CommandRun
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
+import dev.skyfall.core.Failure
 import dev.skyfall.core.LogExport
 import dev.skyfall.core.RoutingConfig
 import dev.skyfall.core.ScreenSnap
@@ -85,7 +86,7 @@ class SkyfallRuntime(context: Context) {
     val prefs = SkyfallPrefs(app)
     val backend = AndyBackend(app)
     val modelStatus: StateFlow<ModelStatus> = backend.status
-    private val httpVision = HttpVisionFallback(prefs)
+    private val httpVision = HttpVisionFallback(app, prefs)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val downloader = ModelDownloader(app, prefs, scope, onInstalled = { backend.warm() })
     val modelTransfer: StateFlow<ModelTransfer> = downloader.transfer
@@ -412,7 +413,7 @@ class SkyfallRuntime(context: Context) {
             try {
                 val steps = try {
                     if (service == null) {
-                        listOf(failure(text, app.getString(R.string.command_needs_access)))
+                        listOf(failure(text, app.getString(R.string.command_needs_access), Failure.ACCESSIBILITY_OFF))
                     } else {
                         agent.run(utterance).map(::explainModelStatus)
                     }
@@ -657,7 +658,8 @@ class SkyfallRuntime(context: Context) {
         _note.value = app.getString(R.string.mic_then_pill)
     }
 
-    private fun failure(command: String, reason: String) = StepLog(
+    private fun failure(command: String, reason: String, code: Failure = Failure.ACTION_FAILED) = StepLog(
+        failure = code,
         command = command,
         step = 1,
         path = "fast-path",
@@ -711,12 +713,14 @@ class SkyfallRuntime(context: Context) {
             get() = prefs.navigationAdvice
 
         override suspend fun ask(question: String, uiTree: String): VisionAnswer {
-            val current = service ?: return VisionAnswer("", 0, "accessibility service is off")
+            val current = service ?: return VisionAnswer("", 0, "Accessibility service is off.", Failure.ACCESSIBILITY_OFF)
             val provider = prefs.vlmProvider
             val base = prefs.vlmBaseUrl
+            val key = prefs.vlmApiKey
+            val model = prefs.resolvedModel()
             val advice = navigationAdvice
             val started = System.nanoTime()
-            if (commandStopped()) return VisionAnswer("", 0, "stopped")
+            if (commandStopped()) return VisionAnswer("", 0, "stopped", Failure.CANCELLED)
             val jpeg = try {
                 current.captureJpeg()
             } catch (cancelled: CancellationException) {
@@ -725,13 +729,15 @@ class SkyfallRuntime(context: Context) {
                 null
             }
             if (commandStopped() || current !== service || provider != prefs.vlmProvider ||
-                base != prefs.vlmBaseUrl || advice != navigationAdvice
-            ) return VisionAnswer("", 0, "stopped")
+                base != prefs.vlmBaseUrl || advice != navigationAdvice ||
+                key != prefs.vlmApiKey || model != prefs.resolvedModel()
+            ) return VisionAnswer("", 0, "stopped", Failure.CANCELLED)
             if (jpeg == null || jpeg.isEmpty()) {
-                return VisionAnswer("", (System.nanoTime() - started) / 1_000_000L, "screenshot unavailable")
+                return VisionAnswer("", (System.nanoTime() - started) / 1_000_000L,
+                    "Skyfall couldn't capture this window. No screenshot was sent.", Failure.SCREENSHOT_UNAVAILABLE)
             }
             val answer = httpVision.ask(jpeg, question)
-            if (commandStopped()) return VisionAnswer("", 0, "stopped")
+            if (commandStopped()) return VisionAnswer("", 0, "stopped", Failure.CANCELLED)
             return answer.copy(totalMs = (System.nanoTime() - started) / 1_000_000L)
         }
     }

@@ -1,6 +1,7 @@
 package dev.skyfall.prefs
 
 import android.content.Context
+import dev.skyfall.core.GeminiModel
 
 class SkyfallPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("skyfall", Context.MODE_PRIVATE)
@@ -72,7 +73,7 @@ class SkyfallPrefs(context: Context) {
     companion object {
         const val PROVIDER_GEMINI = "gemini"
         const val PROVIDER_OPENAI = "openai"
-        const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+        val DEFAULT_GEMINI_MODEL = GeminiModel.default.id
         const val DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
         const val DEFAULT_OPENAI_BASE = "https://api.openai.com"
         const val UNSET = Int.MIN_VALUE

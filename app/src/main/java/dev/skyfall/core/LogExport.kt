@@ -23,7 +23,7 @@ object LogExport {
         backend: String,
     ): String {
         val payload = linkedMapOf(
-            "schema" to "skyfall-diagnostics-2",
+            "schema" to "skyfall-diagnostics-3",
             "backend" to backend.takeIf { it in backends },
             "fastPathBudgetMs" to StandardEval.FAST_PATH_BUDGET_MS,
             "commands" to runs.mapIndexed { index, run ->
@@ -39,6 +39,11 @@ object LogExport {
                             "totalMs" to step.totalMs,
                             "executed" to step.executed,
                             "pass" to step.pass,
+                            "reason" to if (step.executed) null else (step.failure ?: Failure.ACTION_FAILED).name,
+                            "visionUse" to step.visionUse?.name,
+                            "provider" to step.vision?.let { if (it.gemini) "gemini" else "openai-compatible" },
+                            "model" to step.vision?.takeIf { it.gemini }?.let { it.model?.id ?: "custom" },
+                            "httpStatus" to step.vision?.httpStatus?.takeIf { it in 100..599 },
                         )
                     },
                 )

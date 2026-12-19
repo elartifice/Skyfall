@@ -5,6 +5,7 @@ object WhatsAppSearch {
     private const val PACKAGE = "com.whatsapp"
     private const val CHAT_NAME = "conversations_row_contact_name"
     private const val PICKER_NAME = "contactpicker_row_name"
+    private const val NEW_CHAT = "new_chat_fab"
     private val titles = setOf(CHAT_NAME, PICKER_NAME)
     private val rows = setOf("contact_row_container", "conversations_row_content", "contactpicker_row_container")
     private val buttons = setOf(
@@ -18,6 +19,11 @@ object WhatsAppSearch {
         "search", "search chats", "search contacts", "search name or number", "search whatsapp",
         "buscar", "buscar chats", "buscar contactos", "buscar nombre o número", "buscar en whatsapp",
     )
+    // These are inert placeholders only. They are never accepted by search() for typing.
+    private val idleHints = hints + setOf(
+        "ask meta ai or search", "preguntar a meta ai o buscar", "pregúntale a meta ai o busca",
+    )
+    private val newChatLabels = setOf("new chat", "nuevo chat")
     private val namePattern = Regex("""\p{L}[\p{L}\p{M}]*(?:[ ’'-]\p{L}[\p{L}\p{M}]*)*""")
     private val unsafe = Regex(
         """(?i)\b(?:group|community|participants|invite|call|calls|video call|grupo|comunidad|participantes|""" +
@@ -39,18 +45,18 @@ object WhatsAppSearch {
 
     private fun chatsScreen(nodes: List<UiNode>) = nodes.any {
         it.res == "TabBarButton_Chats" && it.selected ||
-            it.res in setOf("new_chat_fab", "conversation_list", "conversation_list_view_host")
+            it.res in setOf(NEW_CHAT, "conversation_list", "conversation_list_view_host")
     }
 
     private fun chatList(nodes: List<UiNode>) = chatsScreen(nodes) || nodes.any { it.res == CHAT_NAME }
 
-    private fun newChat(nodes: List<UiNode>) = nodes.any {
+    fun isContactPicker(nodes: List<UiNode>) = nodes.any {
         it.res in setOf("contact_picker_toolbar", "toolbar_title", "toolbar_title_text_v2", "toolbar_title_tv") &&
             it.label.trim().lowercase() in setOf("new chat", "select contact", "nuevo chat", "seleccionar contacto")
     }
 
     fun button(nodes: List<UiNode>): AgentAction.Tap? {
-        if (!valid(nodes) || nodes.any { it.editable } || !chatList(nodes) && !newChat(nodes)) return null
+        if (!valid(nodes) || nodes.any { it.editable } || !chatList(nodes) && !isContactPicker(nodes)) return null
         val button = nodes.singleOrNull { it.res in buttons && it.clickable && !it.scrollable } ?: return null
         if (!button.enabled || button.label.trim().lowercase() !in hints ||
             unsafe.containsMatchIn(button.contentDescription)) return null
@@ -66,21 +72,43 @@ object WhatsAppSearch {
             it.res in setOf("search_contact_filter", "search_one_on_one_filter", "search_unread_filter") ||
                 it.res in headerIds && it.label.trim().lowercase() in personSections
         }
-        return field.takeIf { chatList(nodes) || newChat(nodes) || global }
+        return field.takeIf { chatList(nodes) || isContactPicker(nodes) || global }
     }
 
     fun isSearchInput(pkg: String, resource: String) =
         pkg == PACKAGE && resource.substringAfterLast('/') in fields
 
-    // A search box can be mounted on Chats even before the user starts a search.
-    // A result title alone cannot establish that this is the idle Chats screen.
-    private fun idleChats(nodes: List<UiNode>, input: UiNode): Boolean =
-        !input.focused && input.text.isEmpty() && input.inputValue.isEmpty() && chatsScreen(nodes) &&
-            !newChat(nodes) && nodes.none {
+    /** A visible chat can be selected beside a dormant search prompt without touching it. */
+    fun canSelectVisible(nodes: List<UiNode>): Boolean {
+        if (!valid(nodes) || isContactPicker(nodes) || nodes.any {
                 it.res in headerIds || it.res == PICKER_NAME || it.res.startsWith("search_result_") ||
                     it.res.startsWith("search_loading") || it.res == "search_progress" ||
                     it.res.startsWith("search_") && it.res.endsWith("_filter")
-            }
+            }) return false
+        if (nodes.none { it.editable }) return chatList(nodes) || nodes.any { it.res in rows }
+        val input = nodes.singleOrNull { it.editable } ?: return false
+        return chatsScreen(nodes) && input.res in fields && input.enabled && !input.focused &&
+            input.text.isEmpty() && input.inputValue.isEmpty() &&
+            (input.contentDescription.isBlank() || input.contentDescription.trim().lowercase() in idleHints)
+    }
+
+    /** Require evidence of Chats independent of the floating button itself. */
+    fun newChatButton(nodes: List<UiNode>): AgentAction.Tap? {
+        val fab = nodes.singleOrNull { it.res == NEW_CHAT } ?: return null
+        if (!fab.enabled || !fab.clickable || fab.editable || fab.scrollable || !canSelectVisible(nodes)) return null
+        val labels = listOf(fab.text, fab.contentDescription).filter { it.isNotBlank() }
+        if (labels.isEmpty() || labels.any { it.trim().lowercase() !in newChatLabels }) return null
+        if (!chatList(nodes - fab)) return null
+        return AgentAction.Tap(fab.id)
+    }
+
+    private fun sameIdleChats(before: List<UiNode>, after: List<UiNode>): Boolean {
+        if (!canSelectVisible(before) || !canSelectVisible(after)) return false
+        val input = before.singleOrNull { it.editable }
+        val next = after.singleOrNull { it.editable }
+        return input?.res == next?.res && input?.bounds == next?.bounds &&
+            input?.contentDescription == next?.contentDescription
+    }
 
     fun field(nodes: List<UiNode>, name: String): AgentAction.Type? {
         if (!validName(name)) return null
@@ -100,7 +128,7 @@ object WhatsAppSearch {
         val section = nodes.filter { it.res in headerIds && it.bounds.top < title.bounds.top }
             .maxByOrNull { it.bounds.top }
         if (section != null && section.label.trim().lowercase() !in personSections) return null
-        if (title.res == PICKER_NAME && section == null && !newChat(nodes)) return null
+        if (title.res == PICKER_NAME && section == null && !isContactPicker(nodes)) return null
         val candidates = nodes.filter {
             it.clickable && !it.editable && !it.scrollable && it.contains(title) &&
                 (it.res in rows || it.res.isEmpty() && it.role == "item")
@@ -138,14 +166,13 @@ object WhatsAppSearch {
                 if (field(before, action.text) == action) field(after, action.text)?.nodeId else null
             action is AgentAction.Tap && old.res in buttons ->
                 if (button(before) == action) button(after)?.nodeId else null
-            action is AgentAction.Tap && (old.res in rows || old.res.isEmpty() && old.role == "item") &&
+            action is AgentAction.Tap && old.res == NEW_CHAT ->
+                if (newChatButton(before) == action && sameIdleChats(before, after)) newChatButton(after)?.nodeId else null
+            action is AgentAction.Tap && (old.res in rows || old.res == CHAT_NAME || old.res.isEmpty() && old.role == "item") &&
                 (before.any { it.editable && it.res in fields } || after.any { it.editable && it.res in fields }) -> {
-                val input = search(before) ?: return false
-                val query = input.inputValue
+                val query = before.singleOrNull { it.editable }?.inputValue ?: return false
                 if (query.isEmpty()) {
-                    val next = search(after) ?: return false
-                    if (input.res != next.res || input.bounds != next.bounds ||
-                        !idleChats(before, input) || !idleChats(after, next)) return false
+                    if (!sameIdleChats(before, after)) return false
                     val title = ChatTargets.titleFor(old.id, before) ?: return false
                     ChatTargets.matchName(title, after)?.nodeId
                 } else if (result(before, query) == action) result(after, query)?.nodeId else null
