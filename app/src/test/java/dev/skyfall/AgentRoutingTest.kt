@@ -239,6 +239,7 @@ class AgentRoutingTest {
             is AgentAction.Tap -> ExecResult(true, nodes.first { it.id == action.nodeId }.label)
             is AgentAction.OpenApp -> ExecResult(true, action.name)
             is AgentAction.OpenPage -> ExecResult(true, action.name)
+            is AgentAction.SearchMaps -> ExecResult(true, "Google Maps")
             is AgentAction.OpenSettings -> ExecResult(true, action.intentAction)
             is AgentAction.Scroll -> ExecResult(true, action.direction)
             is AgentAction.Back -> ExecResult(true, "back")

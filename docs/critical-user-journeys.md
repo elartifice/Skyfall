@@ -2,6 +2,21 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
+## What changed in the development build
+
+**Three of five requests worked from Home**, up from zero on 0.1.13. This was a single before-and-after trial on the same Android 15 Pixel 8 Pro emulator with Andy installed. Messaging was scored separately using simulations. On 19 December 2026 the stable GitHub channel still served 0.1.9 while 0.1.13 was on hold after a Play Protect warning.
+
+| Task | Result from Home | Independent check |
+| --- | --- | --- |
+| 8:30 AM alarm | Worked | The target turned on, a repeat left it on, the other alarm stayed off and cleanup turned the target off. |
+| Eiffel Tower | Worked | The place card showed Eiffel Tower with Directions available. The separate guided test matched the landmark and Paris address in one row. |
+| Workout | Worked | Start opened Clock and started the stopwatch. “Pause it” froze a nonzero reading and “Reset it” returned it to zero. |
+| Dentist | Incomplete | The supported shortcut can request an editor. The appointment details remain a manual step. |
+| Wi-Fi | Incomplete | Android shows the connected network. Skyfall cannot read it locally on this emulator. |
+| WhatsApp | Simulated only | No real account or outgoing message. The local form verified both cancellation windows. |
+
+The branch passed 159 unit tests and 17 Android tests, with Maps enabled and no skipped prerequisites. The additional strict Wi-Fi answer check failed. The Android tests supply text after transcription. Physical Pixel speech and the ten-run reliability target remain untested.
+
 ## First try on the phone
 
 Start unlocked in an unrelated app. Use a test profile with fictional data, local English speech installed, Andy ready, system speech off and no vision key. Tap the pill, speak naturally and watch what actually changes. The requests below are **acceptance tests**. Some exceed today's capabilities. Give each a first attempt before trying the guided steps further down.
@@ -21,7 +36,7 @@ Reset to the same starting state and run each quoted command separately. Record 
 
 1. **Message.** Use a controlled test account with Marc Example in the second row and “Marc” in a different chat’s preview. “Open WhatsApp” → “Open Marc’s chat” → “Type I’m running ten minutes late and send a message”. Cancel **during Send**. Verify the draft and empty outbox, then discard the draft. Repeat with Mark Winter alongside Marc Example. An ambiguous name must stop before opening or typing. Test actual Send only in the local test form or simulated outbox.
 2. **Alarm.** Start with two disabled sample alarms. “Open the alarm clock” → “Turn on the first alarm” twice → “Turn off the 8:30 AM alarm”. Check every switch after each command and leave both off. With two indistinguishable times, require clarification or a safe stop.
-3. **Maps.** Start signed out with an empty destination. “Open Maps” → “Tap Directions” → “Tap Choose destination” → “Type Eiffel Tower Paris”. Check the exact input and the Paris result together, then back out. Repeat offline. A missing result must never become a claimed arrival or start navigation.
+3. **Maps.** For the direct request, cancel during the five-second preview and check Maps stays closed. Try the guided path signed out with an empty destination. “Open Maps” → “Tap Directions” → “Tap Choose destination” → “Type Eiffel Tower Paris”. Check the exact input and the Paris result together, then back out. Repeat offline. A missing result must never become a claimed arrival or start navigation.
 4. **Calendar.** Use an empty test calendar. “Create a new calendar event” currently requests the editor. Check whether the app reached sign-in, a blank editor or a populated draft. Discard and verify the day is unchanged. Sign-in and blank forms both fall short of the appointment goal.
 5. **Wi-Fi.** Note the connected test network first. “Open Wi-Fi settings” → “What’s on my screen?” Compare the answer with Android’s connected row. Opening the page earns partial credit. If access is limited, report that limitation without guessing, changing settings or sending a screenshot.
 6. **Workout.** Begin with a zeroed stopwatch. “Open Clock” → “Open Stopwatch” → “Tap Start” → “Tap Pause” (or “Tap Stop”, as labeled) → “Tap Reset”. Observe two samples more than a second apart while running and paused. Leave an existing measurement alone. Separately, from World Clock say “I need the stopwatch for my workout” to exercise Andy on a real screen.
@@ -44,7 +59,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 ```
 
-[Import the model](../README.md#push-the-model) into the debug app. For the live Maps check, open Maps once, skip sign-in and return Home. The test stops Maps, reopens it and enters the public place query, which Maps can send to Google. Omit `-e mapsSearch true` to skip this check.
+[Import the model](../README.md#push-the-model) into the debug app. For the live Maps check, open Maps once, skip sign-in and return Home. The two Maps checks stop Maps, reopen it and search for the public landmark via a place lookup and a destination field. Maps can send the queries to Google. Omit `-e mapsSearch true` to skip this check.
 
 ```bash
 adb shell am instrument -w -r -e mapsSearch true \

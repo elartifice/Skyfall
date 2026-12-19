@@ -1,8 +1,10 @@
 package dev.skyfall
 
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.SystemClock
+import android.provider.AlarmClock
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -40,6 +42,7 @@ class ClockCommandsTest {
     @Test
     fun clockTabsAndLocalScreenReading() = withSkyfallService(emulatorOnly = true) { runtime, device ->
         device.pressHome()
+        runtime.awaitHomeTree()
         runtime.localCommand("Open Clock")
         assertTrue(device.wait(Until.hasObject(By.res(clock, "tab_menu_alarm")), 8_000))
         runtime.awaitClockTree()
@@ -108,11 +111,30 @@ class ClockCommandsTest {
 
             // Can a single request reach the same alarm starting outside Clock?
             device.pressHome()
+            runtime.awaitHomeTree()
             runtime.localCommand("Open the alarm clock and turn on the $label", "openApp", "tap")
             expectState(true)
             runtime.localCommand("Turn off the $label", "tap")
             expectState(false)
+
+            // This time Skyfall must infer the Clock launch from the time alone.
+            device.pressHome()
+            runtime.awaitHomeTree()
+            val activate = "Turn on my $label"
+            runtime.localCommand(activate, "openApp", "tap")
+            expectState(true)
+            runtime.localCommand(activate, "done")
+            expectState(true)
+            runtime.localCommand("Turn off the $label", "tap")
+            expectState(false)
         } finally {
+            // A failed launch can leave the emulator on Home. Reopen Clock for cleanup.
+            if (!device.hasObject(By.res(clock, "onoff").desc(label))) {
+                InstrumentationRegistry.getInstrumentation().targetContext.startActivity(
+                    Intent(AlarmClock.ACTION_SHOW_ALARMS).setPackage(clock).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                device.expectTab("alarm")
+            }
             val target = device.findObjects(By.res(clock, "onoff").desc(label)).singleOrNull()
             if (target?.isChecked == true) target.click()
             expectState(false)

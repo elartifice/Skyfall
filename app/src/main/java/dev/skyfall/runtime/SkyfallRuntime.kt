@@ -373,7 +373,7 @@ class SkyfallRuntime(context: Context) {
                     if (service == null) {
                         listOf(failure(text, app.getString(R.string.command_needs_access)))
                     } else {
-                        agent.run(text).map(::explainModelStatus)
+                        agent.run(utterance).map(::explainModelStatus)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

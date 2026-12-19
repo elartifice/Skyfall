@@ -14,6 +14,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.skyfall.SkyfallApp
 import android.provider.AlarmClock
+import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.CalendarContract
 import android.os.Build
 import android.graphics.Rect
@@ -156,6 +158,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
             }
             is AgentAction.OpenApp -> openApp(ready.name)
             is AgentAction.OpenPage -> openPage(ready.page)
+            is AgentAction.SearchMaps -> searchMaps(ready.query)
             is AgentAction.OpenSettings -> openSettings(ready.intentAction)
             is AgentAction.Answer -> ExecResult(ready.text.isNotBlank(), ready.text)
             is AgentAction.Done -> ExecResult(true, "done")
@@ -268,6 +271,20 @@ class SkyfallAccessibilityService : AccessibilityService() {
         return ExecResult(ok, if (ok) action.direction else "scroll failed")
     }
 
+    private fun searchMaps(query: String): ExecResult {
+        val maps = "com.google.android.apps.maps"
+        val intent = Intent(Intent.ACTION_VIEW, ("geo:0,0?q=" + Uri.encode(query)).toUri())
+            .setPackage(maps)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            startActivity(intent)
+            noteOpened(maps)
+            ExecResult(true, "Google Maps")
+        } catch (_: RuntimeException) {
+            ExecResult(false, "I couldn't open Google Maps.")
+        }
+    }
+
     private fun openPage(page: AgentAction.Page): ExecResult {
         val intent = when (page) {
             AgentAction.Page.ALARMS -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
@@ -290,8 +307,8 @@ class SkyfallAccessibilityService : AccessibilityService() {
         val contained = matches.singleOrNull {
             query.length >= 3 && it.loadLabel(packageManager).toString().contains(query, ignoreCase = true)
         }
-        val chosen = exactPackage ?: exactLabel ?: contained
-            ?: return ExecResult(false, "no app named $query")
+        val chosen = if (query == "com.google.android.deskclock") exactPackage else exactPackage ?: exactLabel ?: contained
+        if (chosen == null) return ExecResult(false, "no app named $query")
         val launch = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             setClassName(chosen.activityInfo.packageName, chosen.activityInfo.name)

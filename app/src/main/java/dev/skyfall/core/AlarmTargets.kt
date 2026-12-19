@@ -15,6 +15,19 @@ object AlarmTargets {
 
     fun isRequest(clause: String): Boolean = request(clause) != null
 
+    /** A named activation may open Clock. Only the resulting screen can authorize a tap. */
+    fun needsClock(clause: String, nodes: List<UiNode>, sourcePackage: String = ""): Boolean {
+        val request = request(clause) ?: return false
+        if (!request.enabled) return false
+        val parsed = time.matchEntire(request.label() ?: return false) ?: return false
+        if (minuteOfDay(parsed) == null || parsed.ambiguousHalfDay()) return false
+        val app = if (nodes.isEmpty()) sourcePackage else nodes.map { it.packageName }.distinct().singleOrNull()
+            ?: return false
+        if (app !in clockPackages) return app.isNotBlank()
+        val tab = nodes.singleOrNull { it.selected && it.resourceId.startsWith("tab_menu_") }
+        return tab?.resourceId in setOf("tab_menu_clock", "tab_menu_stopwatch", "tab_menu_timer", "tab_menu_bedtime")
+    }
+
     fun match(clause: String, nodes: List<UiNode>): AgentAction? {
         val request = request(clause) ?: return null
         val target = resolve(request, nodes) ?: return null
@@ -41,6 +54,16 @@ object AlarmTargets {
         return Request(enabled, target.removePrefix("the ").removePrefix("my "))
     }
 
+    private fun Request.label(): String? = when {
+        target.endsWith(" alarm") -> target.removeSuffix(" alarm")
+        target.startsWith("alarm at ") -> target.removePrefix("alarm at ")
+        target.startsWith("alarm for ") -> target.removePrefix("alarm for ")
+        else -> null
+    }
+
+    private fun MatchResult.ambiguousHalfDay() =
+        groupValues[3].isEmpty() && !value.startsWith("0") && groupValues[1].toInt() in 1..12
+
     private fun resolve(request: Request, nodes: List<UiNode>): Alarm? {
         val switches = nodes.filter {
             it.packageName in clockPackages && (it.role == "switch" || it.className.endsWith("Switch")) &&
@@ -57,20 +80,14 @@ object AlarmTargets {
             if (parsed == null) return null
             Alarm(node, minuteOfDay(parsed) ?: return null, parsed.groupValues[3].isNotEmpty())
         }
-        val target = when {
-            request.target.endsWith(" alarm") -> request.target.removeSuffix(" alarm")
-            request.target.startsWith("alarm at ") -> request.target.removePrefix("alarm at ")
-            request.target.startsWith("alarm for ") -> request.target.removePrefix("alarm for ")
-            else -> return null
-        }
+        val target = request.label() ?: return null
         val index = maxOf(ordinals.indexOf(target), numbers.indexOf(target))
         val picked = if (index >= 0) {
             rows.getOrNull(index)
         } else {
             val parsed = time.matchEntire(target) ?: return null
             val minute = minuteOfDay(parsed) ?: return null
-            val unspecified = parsed.groupValues[3].isEmpty() && !target.startsWith("0") &&
-                parsed.groupValues[1].toInt() in 1..12
+            val unspecified = parsed.ambiguousHalfDay()
             rows.singleOrNull {
                 it.minute == minute || unspecified && it.showsHalfDay && it.minute % 720 == minute % 720
             }

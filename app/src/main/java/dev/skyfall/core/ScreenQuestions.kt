@@ -54,6 +54,8 @@ object ScreenQuestions {
         val text = utterance.lowercase().replace('’', '\'').replace(Regex("""[\s,.:;!?¿¡]+"""), " ").trim()
             .replaceFirst(courtesy, "").removeSuffix(" please").removeSuffix(" por favor")
         return when {
+            // "Resume" can be the Spanish request to summarize. Only an exact control is a command.
+            StopwatchCommands.isControl(utterance) -> Kind.COMMAND
             currentApp.matches(text) -> Kind.APP
             overview.matches(text) -> Kind.OVERVIEW
             howTo.containsMatchIn(text) -> Kind.OTHER_QUESTION

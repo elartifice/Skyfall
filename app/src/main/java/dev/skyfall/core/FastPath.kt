@@ -76,6 +76,7 @@ object FastPath {
         if (collapsed.isEmpty() || isScreenQuestion(collapsed)) return null
 
         if (backPattern.matches(collapsed)) return AgentAction.Back
+        if (StopwatchCommands.isControl(collapsed)) return StopwatchCommands.match(collapsed, nodes)
         if (AlarmTargets.isRequest(collapsed)) return AlarmTargets.match(collapsed, nodes)
         if (ChatTargets.isChatRequest(collapsed)) return ChatTargets.match(collapsed, nodes)
         if (eventPattern.matches(collapsed)) return AgentAction.OpenPage(AgentAction.Page.EVENT)

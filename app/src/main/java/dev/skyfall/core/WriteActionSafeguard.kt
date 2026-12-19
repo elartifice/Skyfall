@@ -14,7 +14,7 @@ object WriteActionSafeguard {
     fun isSubmission(node: UiNode) = labels(node).any { postButton.matches(it.trim()) || submission.containsMatchIn(it) }
     fun isPayment(node: UiNode) = labels(node).any { payment.containsMatchIn(it) }
     fun requiresConfirm(action: AgentAction, nodes: List<UiNode>): Boolean = when (action) {
-        is AgentAction.Type -> true
+        is AgentAction.Type, is AgentAction.SearchMaps -> true
         is AgentAction.Tap -> nodes.firstOrNull { it.id == action.nodeId }?.let { node ->
             labels(node).any { postButton.matches(it.trim()) || destructive.containsMatchIn(it) }
         } ?: false

@@ -10,6 +10,9 @@ For a GitHub installation, **Skyfall → Settings → Check for updates** shows 
 
 | Say this | Expected behavior |
 | --- | --- |
+| “Turn on my 8:30 AM alarm” | Opens Alarms from Home and looks for one existing matching alarm. Use a specific time with AM or PM. |
+| “Start the stopwatch” → “Pause it” → “Reset it” | Uses Google Clock. An existing paused reading needs “Resume it”. Reset applies to the visible, paused stopwatch. |
+| “Find the Eiffel Tower in Paris on Maps” | Shows the query for five seconds before opening Google Maps. Maps can send the search to Google. Cancel to keep it on the phone. Skyfall leaves navigation to you. |
 | “Open the alarm clock” then “Turn on the first alarm” | Opens Alarms and checks the switch state. Repeating the command leaves it on. You can also name a visible time such as “Activate the 5:20 alarm”. |
 | “Switch to world clock” | Selects Clock in Google Clock. |
 | “Open the second chat” | Uses visible WhatsApp chat rows. For a name, say “Open Taylor’s chat”. If several names match, use a full name. |

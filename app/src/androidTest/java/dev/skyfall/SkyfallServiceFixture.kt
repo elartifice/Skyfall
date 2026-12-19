@@ -115,3 +115,18 @@ internal fun SkyfallRuntime.localCommand(
     if (tools.isNotEmpty()) assertEquals("Unexpected steps", tools.toList(), run.steps.map { it.tool })
     return run.steps
 }
+
+internal fun SkyfallRuntime.awaitHomeTree() {
+    val launchers = setOf("com.google.android.apps.nexuslauncher", "com.android.launcher3")
+    val deadline = SystemClock.elapsedRealtime() + 5_000
+    var home = false
+    do {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val snap = service?.captureScreen()
+            home = snap != null && snap.header.packageName in launchers && snap.nodes.isNotEmpty()
+        }
+        if (home) return
+        Thread.sleep(100)
+    } while (SystemClock.elapsedRealtime() < deadline)
+    error("Skyfall did not reach the launcher.")
+}

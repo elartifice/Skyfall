@@ -11,6 +11,8 @@ import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.FastPath
 import dev.skyfall.core.ManualScreens
+import dev.skyfall.core.MapsSearch
+import dev.skyfall.core.StopwatchCommands
 import dev.skyfall.core.Paths
 import dev.skyfall.core.RoutingConfig
 import dev.skyfall.core.RunSignals
@@ -35,7 +37,12 @@ class SkyfallAgent(
     suspend fun run(utterance: String): List<StepLog> {
         val command = utterance.trim()
         if (command.isEmpty()) return emptyList()
-        val clauses = FastPath.splitClauses(command)
+        // A Maps query is one literal value. Never turn its contents into executable clauses.
+        val mapsRequest = MapsSearch.isRequest(utterance)
+        val clauses = if (mapsRequest) listOf(command) else FastPath.splitClauses(command)
+        if (!mapsRequest && clauses.any(MapsSearch::isRequest)) {
+            return listOf(failed(command, 1, Paths.FAST, "Please ask for a Maps search by itself."))
+        }
         val steps = ArrayList<StepLog>()
         var last = ""
         var contact: String? = null
@@ -51,6 +58,21 @@ class SkyfallAgent(
                     delay(90)
                     snap = port.captureScreen()
                     if (snap.nodes.isNotEmpty() || snap.header.manual) break
+                }
+            }
+            if (clauses.size == 1 && canLaunch(snap)) {
+                if (mapsRequest) {
+                    if (snap.header.packageName.isBlank()) {
+                        return listOf(failed(command, 1, Paths.FAST, "I couldn't verify the current screen."))
+                    }
+                    val query = MapsSearch.query(utterance)
+                        ?: return listOf(failed(command, 1, Paths.FAST, "Please name one place to find on Google Maps."))
+                    return listOf(act(command, 1, Paths.FAST, AgentAction.SearchMaps(query), snap, Trace()))
+                }
+                val alarm = AlarmTargets.needsClock(clause, snap.nodes, snap.header.packageName)
+                val stopwatch = StopwatchCommands.needsStopwatch(clause)
+                if (alarm || stopwatch) {
+                    snap = prepareClock(command, snap, steps, alarm) ?: return steps
                 }
             }
             val isWrite = DraftCommands.isType(clause) || FastPath.isSend(clause) || FastPath.isPost(clause)
@@ -92,6 +114,44 @@ class SkyfallAgent(
             }
         }
         return steps
+    }
+
+    private fun canLaunch(screen: ScreenSnap): Boolean =
+        !ManualScreens.isSystemPrompt(screen.header.packageName) &&
+            (!screen.header.manual || screen.header.packageName == "dev.skyfall")
+
+    /** Only open Clock for a specific request. Resolve every control against the new live window. */
+    private suspend fun prepareClock(
+        command: String,
+        initial: ScreenSnap,
+        steps: MutableList<StepLog>,
+        alarm: Boolean,
+    ): ScreenSnap? {
+        var current = initial
+        suspend fun perform(action: AgentAction): Boolean {
+            val result = act(command, steps.size + 1, Paths.FAST, action, current, Trace())
+            steps += result
+            return result.executed && !signals.stopped()
+        }
+        fun tab(nodes: List<UiNode>) = nodes.singleOrNull {
+            it.packageName == "com.google.android.deskclock" && it.resourceId == "tab_menu_stopwatch" && it.enabled
+        }
+        if (alarm) {
+            if (!perform(AgentAction.OpenPage(AgentAction.Page.ALARMS))) return null
+            awaitCheck { AlarmTargets.match(command, it) != null }
+        } else {
+            if (tab(current.nodes) == null) {
+                if (!perform(AgentAction.OpenApp("com.google.android.deskclock"))) return null
+                awaitCheck { tab(it) != null }
+                current = port.captureScreen()
+            }
+            val stopwatch = tab(current.nodes)
+            if (stopwatch != null && !stopwatch.selected && stopwatch.clickable && canLaunch(current)) {
+                if (!perform(AgentAction.Tap(stopwatch.id))) return null
+                awaitCheck { StopwatchCommands.match(command, it) != null }
+            }
+        }
+        return if (signals.stopped()) null else port.captureScreen()
     }
 
     private suspend fun runClause(
@@ -137,6 +197,7 @@ class SkyfallAgent(
             }
         }
         val reason = when {
+            StopwatchCommands.isControl(clause) -> "Check the stopwatch in Google Clock."
             AlarmTargets.isRequest(clause) -> "Open Alarms and name one visible alarm by time or position."
             ChatTargets.isChatRequest(clause) -> "I couldn't identify one chat. Try the full name or a position."
             DraftCommands.isCompose(clause) -> "I couldn't find the new post button. Open the X composer first."
@@ -321,6 +382,7 @@ class SkyfallAgent(
             if (path == Paths.ANDY) return failed(command, stepIndex, path, "Please name the write action explicitly.")
             val preview = when (action) {
                 is AgentAction.Type -> "Type “${action.text}”"
+                is AgentAction.SearchMaps -> "Search Google Maps for “${action.query}”"
                 else -> "Tap ${target?.label?.ifBlank { target.resourceId } ?: "button"}"
             }
             signals.overlay("Confirm", preview, 5)
@@ -341,6 +403,12 @@ class SkyfallAgent(
                 ExecResult(false, "stopped"),
                 trace,
             )
+        }
+        if (action is AgentAction.SearchMaps) {
+            val fresh = port.captureScreen()
+            if (!canLaunch(fresh) || fresh.header.packageName != snap.header.packageName) {
+                return failed(command, stepIndex, path, "The screen changed. Search cancelled.")
+            }
         }
         val result = when (action) {
             is AgentAction.Answer -> ExecResult(action.text.isNotBlank(), action.text)

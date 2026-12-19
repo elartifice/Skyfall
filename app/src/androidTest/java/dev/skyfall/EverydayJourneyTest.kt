@@ -73,6 +73,29 @@ class EverydayJourneyTest {
         }
     }
 
+    @Test
+    fun findAPlaceFromHomeWithoutStartingDirections() {
+        assumeTrue("Pass -e mapsSearch true on a prepared emulator",
+            InstrumentationRegistry.getArguments().getString("mapsSearch") == "true")
+        withSkyfallService(emulatorOnly = true) { runtime, device ->
+            val maps = "com.google.android.apps.maps"
+            device.pressHome()
+            try {
+                device.executeShellCommand("am force-stop $maps")
+                runtime.awaitHomeTree()
+                val started = SystemClock.elapsedRealtime()
+                runtime.localCommand("Find the Eiffel Tower in Paris on Maps", "openApp")
+                assertTrue(SystemClock.elapsedRealtime() - started >= WriteActionSafeguard.HOLD_MS)
+                val title = By.pkg(maps).text("Eiffel Tower")
+                assertTrue("The landmark is missing", device.wait(Until.hasObject(title), 20_000))
+                val directions = By.pkg(maps).descContains("Directions")
+                assertTrue("Expected a place ready for directions", device.wait(Until.hasObject(directions), 8_000))
+            } finally {
+                device.pressHome()
+            }
+        }
+    }
+
     /** Opt in on a disposable, signed-out Maps setup. Only the public place query goes to Maps. */
     @Test
     fun findTheParisLandmarkInMaps() {

@@ -60,6 +60,10 @@ under 2 seconds of action time, excluding deliberate holds. The question must re
 | 4 | Go back | `back()` |
 | 5 | What is on this screen? | Quote visible labels locally. With a saved key, use vision if too few labels are available. |
 
+## Everyday journeys
+
+Also measure [six common phone tasks](docs/critical-user-journeys.md) from outside the target app. Score the first request separately from guided commands. An explicit Google Maps search waits five seconds before handing off the literal query to Maps. Reject chained search commands. Opening an editor or search screen alone cannot prove that the intended result appeared.
+
 ## Architecture
 
 ```

@@ -14,7 +14,6 @@ import dev.skyfall.model.ModelLocator
 import dev.skyfall.runtime.SkyfallRuntime
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +31,7 @@ class StopwatchJourneyTest {
         runBlocking { runtime.backend.warm() }
         check(runtime.backend.ready) { "Local model unavailable" }
         device.pressHome()
+        runtime.awaitHomeTree()
         runtime.localCommand("Open Clock", "openApp")
         val original = runtime.await("selected Clock tab") { it.tab() != null }.tab()!!
         try {
@@ -51,24 +51,43 @@ class StopwatchJourneyTest {
     }
 
     @Test
-    fun timeAnIntervalThenStopAndReset() = withSkyfallService(emulatorOnly = true) { runtime, device ->
+    fun timeAnIntervalThenStopAndReset() = timeAnInterval(fromHome = false)
+
+    @Test
+    fun startTheStopwatchFromHomeThenPauseAndResetIt() = timeAnInterval(fromHome = true)
+
+    private fun timeAnInterval(fromHome: Boolean) = withSkyfallService(emulatorOnly = true) { runtime, device ->
         device.pressHome()
+        runtime.awaitHomeTree()
         runtime.localCommand("Open Clock", "openApp")
         val original = runtime.await("selected Clock tab") { it.tab() != null }.tab()!!
         var started = false
         try {
-            runtime.localCommand("Open Stopwatch", "tap")
+            if (original != "tab_menu_stopwatch") runtime.localCommand("Open Stopwatch", "tap")
             val initial = runtime.await("Stopwatch controls") {
                 it.tab() == "tab_menu_stopwatch" && it.control("start", "resume", "pause", "stop") != null
             }
-            assumeTrue("Leave an existing stopwatch untouched", initial.control("start") != null)
+            assumeTrue("Leave an existing stopwatch untouched", initial.control("start") != null &&
+                initial.control("reset") == null)
             val zero = runtime.await("visible stopwatch digits") {
                 it.control("start") != null && it.digits.isNotBlank()
             }.digits
             assumeTrue("Leave a paused measurement untouched", zero.all { it == '0' })
 
+            if (fromHome) {
+                // Leave Clock on another tab, then verify Home before giving one natural command.
+                runtime.localCommand("Switch to world clock", "tap")
+                runtime.await("Clock tab before leaving the app") { it.tab() == "tab_menu_clock" }
+                device.pressHome()
+                runtime.awaitHomeTree()
+            }
             started = true
-            runtime.localCommand("Tap Start", "tap")
+            if (fromHome) {
+                val steps = runtime.localCommand("Start the stopwatch")
+                assertEquals("Start must end with a control tap", "tap", steps.last().tool)
+            } else {
+                runtime.localCommand("Tap Start", "tap")
+            }
             val running = runtime.await("elapsed time and Pause or Stop") {
                 it.control("pause", "stop") != null && it.digits.any { digit -> digit != '0' }
             }
@@ -77,7 +96,12 @@ class StopwatchJourneyTest {
                 it.control("pause", "stop") != null &&
                     (it.digits.toLongOrNull() ?: 0) > running.digits.toLong()
             }
-            runtime.localCommand(if (later.control("pause") != null) "Tap Pause" else "Tap Stop", "tap")
+            val pause = when {
+                fromHome -> "Pause it"
+                later.control("pause") != null -> "Tap Pause"
+                else -> "Tap Stop"
+            }
+            runtime.localCommand(pause, "tap")
             val paused = runtime.await("paused time and Reset") {
                 it.control("reset") != null && it.control("resume", "start") != null &&
                     it.digits.any { digit -> digit != '0' }
@@ -86,7 +110,7 @@ class StopwatchJourneyTest {
             // Paused digits blink. Wait for the next visible sample before comparing.
             val still = runtime.await("paused digits to reappear") { it.digits.isNotEmpty() }
             assertEquals("The stopwatch kept counting after pause", paused.digits, still.digits)
-            runtime.localCommand("Tap Reset", "tap")
+            runtime.localCommand(if (fromHome) "Reset it" else "Tap Reset", "tap")
             runtime.await("Start with the elapsed time back at zero") {
                 it.control("start") != null && it.digits == zero
             }
@@ -104,8 +128,12 @@ class StopwatchJourneyTest {
                     }
                 }
             } finally {
-                if (original != "tab_menu_stopwatch" && runtime.tree().tab() == "tab_menu_stopwatch") {
-                    device.findObject(By.res(clock, original))?.click()
+                if (runtime.tree().tab() != original) {
+                    if (runtime.tree().tab() == null) {
+                        runtime.localCommand("Open Clock", "openApp")
+                        runtime.await("Clock reopened for cleanup") { it.tab() != null }
+                    }
+                    if (runtime.tree().tab() != original) device.findObject(By.res(clock, original))?.click()
                     runtime.await("original Clock tab restored") { it.tab() == original }
                 }
             }

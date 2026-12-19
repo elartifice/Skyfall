@@ -10,6 +10,12 @@ object NodeRebind {
         }
         val old = before.singleOrNull { it.id == id } ?: return null
         if (!old.enabled || action is AgentAction.Type && !old.editable) return null
+        // Clock reuses the same button on multiple tabs and may label switches in adjacent views.
+        if (old.packageName in setOf("com.android.deskclock", "com.google.android.deskclock")) {
+            if (old.resourceId in setOf("fab", "left_button", "right_button") &&
+                selectedTab(before) != selectedTab(after)) return null
+            if (old.resourceId == "onoff" && alarmRows(before) != alarmRows(after)) return null
+        }
         if (WriteActionSafeguard.requiresConfirm(action, before) && context(before) != context(after)) return null
         val matches = after.filter {
             it.enabled && it.packageName == old.packageName && it.windowId == old.windowId &&
@@ -27,6 +33,14 @@ object NodeRebind {
             is AgentAction.Tap -> action.copy(nodeId = node.id)
         }
     }
+
+    private fun selectedTab(nodes: List<UiNode>) =
+        nodes.singleOrNull { it.selected && it.resourceId.startsWith("tab_menu_") }?.resourceId
+
+    // Compare the order of the rows. The window itself can still be moving during launch.
+    private fun alarmRows(nodes: List<UiNode>) = nodes.filter {
+        it.resourceId in setOf("digital_clock", "alarm_time", "onoff")
+    }.sortedBy { it.bounds.top }.map { listOf(it.resourceId, it.text, it.contentDescription, it.checked) }
 
     // Same Send button can appear in another conversation or beside a changed draft.
     private fun context(nodes: List<UiNode>) = nodes.filter {

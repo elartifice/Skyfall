@@ -96,6 +96,7 @@ sealed class AgentAction {
         is Back -> "back()"
         is OpenApp -> "openApp($name)"
         is OpenPage -> "openPage($name)"
+        is SearchMaps -> "Search Google Maps"
         is OpenSettings -> "openSettings($intentAction)"
         is Answer -> "answer($text)"
         is Done -> "done"
@@ -110,6 +111,7 @@ sealed class AgentAction {
         is Back -> "back"
         is OpenApp -> "open_app $name"
         is OpenPage -> "open_page $name"
+        is SearchMaps -> "search_maps"
         is OpenSettings -> "open_settings $intentAction"
         is Answer -> "answer $text"
         is Done -> "done"
@@ -147,6 +149,11 @@ sealed class AgentAction {
         val name = page.title
         override val tool = "openApp"
         override val args = mapOf("name" to name)
+    }
+
+    data class SearchMaps(val query: String) : AgentAction() {
+        override val tool = "openApp"
+        override val args = mapOf("name" to "Google Maps")
     }
 
     data class OpenSettings(val intentAction: String) : AgentAction() {
