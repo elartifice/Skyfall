@@ -2,7 +2,7 @@ package dev.skyfall.core
 
 import java.text.Normalizer
 
-/** Suggest contacts for explicit review. A display name alone never establishes someone's identity. */
+/** Resolve local contact candidates without using the order of the results to break ties. */
 object SpokenContacts {
     data class Person(val id: Long, val name: String)
 
@@ -33,14 +33,17 @@ object SpokenContacts {
     internal fun openingMatch(spoken: String, title: String): Boolean {
         val request = tokens(spoken) ?: return false
         val saved = tokens(title) ?: return false
-        return matchesPrefix(request, saved) || matchesOneSurname(request, saved)
+        return matchesPrefix(request, saved) || matchesOneSurname(request, saved) ||
+            openingVariant(spoken)?.matches(saved, title) == true
     }
 
     private fun candidates(spoken: String, people: List<Person>, opening: Boolean): List<Person> {
         val request = tokens(spoken) ?: return emptyList()
+        val variant = if (opening) openingVariant(spoken) else null
         val matches = people.filter { person ->
             val saved = tokens(person.name) ?: return@filter false
-            matchesPrefix(request, saved) || opening && matchesOneSurname(request, saved)
+            matchesPrefix(request, saved) || opening && matchesOneSurname(request, saved) ||
+                variant?.matches(saved, person.name) == true
         }
         if (matches.isEmpty()) return emptyList()
         // Distinct IDs with identical names are distinct choices. A repeated ID (even under a
@@ -53,8 +56,7 @@ object SpokenContacts {
     fun validName(name: String): Boolean = tokens(name) != null
 
     // For a three-part saved name, "Ana Ruiz" can identify "Ana Pérez Ruiz".
-    // Allow an ASR-dropped z on the *first* surname only. The caller previews
-    // any expanded/corrected name and rejects ties before opening a profile.
+    // Allow an ASR-dropped z on the *first* surname only. Ties must stop navigation.
     private fun matchesOneSurname(request: List<String>, saved: List<String>): Boolean {
         if (request.size != 2 || saved.size != 3 || request.any { it.length < 2 }) return false
         if (!matchesPrefix(request.take(1), saved)) return false
@@ -62,11 +64,33 @@ object SpokenContacts {
         return surname == saved.last() || surname.length >= 3 && surname.endsWith('n') && saved[1] == surname + "z"
     }
 
+    // English recognition can render an interior -nz as -m's or -n's. Check actual
+    // word boundaries before tokenization can turn a possessive into two words.
+    // This is a navigation hint only. It must never choose a recipient for a draft.
+    private val middleSound = Regex("""([a-z]{3,}) ([a-z]{2,})([mn])['’]?s ([a-z]{3,})""")
+    private fun openingVariant(spoken: String): OpeningVariant? {
+        val words = spaces.replace(spoken.trim(' '), " ")
+        val (first, stem, nasal, last) = middleSound.matchEntire(fold(words))?.destructured ?: return null
+        return OpeningVariant(first, stem, nasal, last)
+    }
+
+    private data class OpeningVariant(val first: String, val stem: String, val nasal: String, val last: String) {
+        fun matches(saved: List<String>, label: String): Boolean {
+            if (saved.size !in 3..4 || saved.last() != last || !matchesPrefix(listOf(first), saved)) return false
+            // Count literal spellings with and without the apostrophe as competitors too.
+            if (saved.size == 4) return saved[1] == stem + nasal && saved[2] == "s" && openingVariant(label) != null
+            return saved[1] == stem + "nz" || saved[1] == stem + nasal + "s"
+        }
+    }
+
+    private fun fold(words: String) =
+        Normalizer.normalize(words.lowercase(), Normalizer.Form.NFD).replace(latinAccents, "")
+
     private fun tokens(value: String): List<String>? {
         if (value.length !in 2..59) return null
         val words = spaces.replace(value.trim(' '), " ")
         if (!name.matches(words)) return null
-        val folded = Normalizer.normalize(words.lowercase(), Normalizer.Form.NFD).replace(latinAccents, "")
+        val folded = fold(words)
         if (" o " in folded) return null
         val tokens = folded.split(' ', '-', '‐', '‑', '’', '\'')
         if (tokens.any { it in nonNames } || tokens.none { word -> word.count { it.isLetter() } >= 2 }) return null

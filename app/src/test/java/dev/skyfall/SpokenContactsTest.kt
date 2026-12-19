@@ -46,6 +46,29 @@ class SpokenContactsTest {
         assertTrue(SpokenContacts.openingCandidates("Mark Lopez", listOf(saved, saved.copy(name = "Ana"))).isEmpty())
     }
 
+    @Test fun interiorPossessiveSpeechRequiresBothAnchorsAndCanOnlyOpen() {
+        for (spoken in listOf("Mark Sam’s Lopez", "Mark Sam's Lopez", "Marc Sams López", "Mark Sans Lopez")) {
+            assertEquals(spoken, listOf(saved), SpokenContacts.openingCandidates(spoken, listOf(saved)))
+            assertTrue(spoken, SpokenContacts.openingMatch(spoken, saved.name))
+            assertTrue(spoken, candidates(spoken, listOf(saved)).isEmpty())
+        }
+        val other = Person(21, "Erik Franz Müller")
+        assertTrue(SpokenContacts.openingMatch("Eric Fran's Muller", other.name))
+        for (spoken in listOf("Mark Sam S Lopez", "Mark Sam's", "Mark Sam's Lopes", "Mike Sam's Lopez",
+            "Mark Sand Lopez", "Marks and Lopez", "Marc Sam’s Lopez Jr", "Mark Sam’s then Lopez")) {
+            assertTrue(spoken, SpokenContacts.openingCandidates(spoken, listOf(saved)).isEmpty())
+            assertTrue(spoken, !SpokenContacts.openingMatch(spoken, saved.name))
+        }
+    }
+
+    @Test fun literalAndCorrectedSurnamesBothCountTowardAmbiguity() {
+        val people = listOf(saved, Person(1, "Mark Sam's Lopez"), Person(2, "Mark Sams Lopez"))
+        for (spoken in listOf("Mark Sam's Lopez", "Mark Sams Lopez")) {
+            assertEquals(people, SpokenContacts.openingCandidates(spoken, people))
+            assertEquals(people.reversed(), SpokenContacts.openingCandidates(spoken, people.reversed()))
+        }
+    }
+
     @Test fun shortNamesUseWholeTokensAndLongNamesCanHaveCompoundParts() {
         val jo = Person(10, "Jo")
         val people = listOf(jo, Person(11, "Joan"), Person(12, "Al Jo"))

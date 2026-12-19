@@ -22,6 +22,7 @@ class WhatsAppContactJourneyTest {
         for (command in listOf(
             "Open Marc", "Open Marc Sanz", "Abre Marc López", "Open Mark San Lopez", "Open Mark San’s chat",
             "Open Marc Sanz López on WhatsApp", "Open WhatsApp and open Marc",
+            "Please open Mark Sam's Lopez on WhatsApp",
         )) {
             val phone = Phone(launched = true, visible = listOf(saved.name))
             val steps = phone.run(command)
