@@ -92,7 +92,6 @@ object PillChrome {
         "Idle" -> "ready"
         "Listening" -> "listening"
         "Fast path", "Andy", "Vision fallback" -> "working"
-        "Confirm" -> "confirm"
         "Stopping" -> "stopping"
         "Speech" -> "speech"
         "JSON self-test" -> "checking"

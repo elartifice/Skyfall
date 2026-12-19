@@ -87,6 +87,123 @@ class SkyfallVoiceTest {
     }
 
     @Test
+    fun interruptReadinessBelongsToTheCurrentListenerAndSpeechStaysPendingUntilFinal() {
+        val command = current()
+        command.triggerOnReadyForSpeech(Bundle())
+        assertFalse(voice.interruptReady)
+        command.triggerOnResults(words("type hello"))
+        assertTrue(voice.active)
+        assertFalse(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+        advance(400)
+        val interrupt = current()
+        command.triggerOnReadyForSpeech(Bundle())
+        command.triggerOnPartialResults(words("cancel"))
+        interrupt.triggerOnRmsChanged(8f)
+        assertFalse(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+        interrupt.triggerOnReadyForSpeech(Bundle())
+        assertTrue(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+        interrupt.triggerOnPartialResults(words("con"))
+        interrupt.triggerOnEndOfSpeech()
+        assertTrue(voice.interruptPending)
+        interrupt.triggerOnResults(words("confirm"))
+        assertFalse(voice.interruptPending)
+        assertFalse(voice.interruptReady)
+        advance(400)
+        current().triggerOnPartialResults(words("yes"))
+        assertTrue(voice.interruptReady)
+        assertTrue(voice.interruptPending)
+        voice.onCommandFinished()
+        assertFalse(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+        advance(400)
+        assertEquals(listOf("type hello"), commands)
+        assertEquals(0, stopped)
+        voice.stop()
+    }
+
+    @Test
+    fun considersAlternativeCancellationsOnlyDuringAnInterrupt() {
+        current().triggerOnResults(words("type hello", "cancel"))
+        advance(400)
+        val interrupt = current()
+        interrupt.triggerOnPartialResults(words("can sell", "Cancel it!"))
+        interrupt.triggerOnResults(words("confirm"))
+        assertEquals(listOf("type hello"), commands)
+        assertEquals(1, stopped)
+        assertFalse(voice.active)
+        assertFalse(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+    }
+
+    @Test
+    fun aLateFinalCancelWinsEvenWhenDecodingCrossesFiveSeconds() {
+        current().triggerOnResults(words("send message"))
+        advance(400)
+        val interrupt = current()
+        interrupt.triggerOnReadyForSpeech(Bundle())
+        advance(4_999)
+        interrupt.triggerOnPartialResults(words("can"))
+        interrupt.triggerOnEndOfSpeech()
+        advance(250)
+        assertTrue(voice.interruptPending)
+        interrupt.triggerOnResults(words("Please cancel."))
+        assertEquals(1, stopped)
+        assertFalse(voice.active)
+        assertEquals(listOf("send message"), commands)
+    }
+
+    @Test
+    fun silenceAndTemporaryContentionRetryWithoutPromisingReadiness() {
+        current().triggerOnResults(words("send message"))
+        for (error in listOf(
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+        )) {
+            advance(400)
+            val interrupt = current()
+            assertFalse(voice.interruptReady)
+            interrupt.triggerOnReadyForSpeech(Bundle())
+            interrupt.triggerOnPartialResults(words("  "))
+            assertFalse(voice.interruptPending)
+            interrupt.triggerOnError(error)
+            interrupt.triggerOnPartialResults(words("cancel"))
+            assertTrue(voice.active)
+            assertFalse(voice.interruptReady)
+            assertFalse(voice.interruptPending)
+            assertEquals(0, stopped)
+        }
+        voice.stop()
+    }
+
+    @Test
+    fun unresolvedInterruptSpeechCancelsOnProviderFailureOrEmptyFinal() {
+        val errors = listOf(
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, null,
+        )
+        for ((index, error) in errors.withIndex()) {
+            if (index > 0) {
+                voice.startCommand()
+                advance(1)
+            }
+            current().triggerOnResults(words("tap send"))
+            advance(400)
+            val interrupt = current()
+            interrupt.triggerOnPartialResults(words("can"))
+            assertTrue(voice.interruptPending)
+            if (error == null) interrupt.triggerOnResults(words("")) else interrupt.triggerOnError(error)
+            interrupt.triggerOnResults(words("cancel"))
+            advance(400)
+            assertEquals(index + 1, stopped)
+            assertFalse(voice.active)
+            assertFalse(voice.interruptReady)
+            assertFalse(voice.interruptPending)
+        }
+    }
+
+    @Test
     fun retiredInterruptCannotRunAfterReturnToListening() {
         current().triggerOnResults(words("open clock"))
         advance(400)
@@ -178,8 +295,8 @@ class SkyfallVoiceTest {
 
     private fun current() = shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
 
-    private fun words(text: String) = Bundle().apply {
-        putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text))
+    private fun words(vararg text: String) = Bundle().apply {
+        putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(*text))
     }
 
     private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)

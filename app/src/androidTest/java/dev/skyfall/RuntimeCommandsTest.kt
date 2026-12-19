@@ -30,6 +30,10 @@ class RuntimeCommandsTest {
         target.run("type how are you doing and send a message")
         val typePreview = target.awaitHold()
         assertTrue(typePreview.contains("how are you doing"))
+        val countdown = target.runtime.overlay.value
+        assertEquals("Countdown", countdown.title)
+        assertFalse(countdown.voiceCancel)
+        assertFalse(countdown.listening)
         target.onScreen {
             assertTrue(it.field.text.isEmpty())
             assertTrue(it.result.text.isEmpty())
@@ -74,6 +78,11 @@ class RuntimeCommandsTest {
         assertFalse(steps.last().executed)
         assertEquals("cancelled", steps.last().detail)
         target.onScreen {
+            val receipt = target.runtime.overlay.value
+            assertEquals(it.getString(R.string.step_cancelled), receipt.title)
+            assertTrue(receipt.visible)
+            assertFalse(receipt.voiceCancel)
+            assertTrue(receipt.countdownSec == null)
             assertEquals(draft, it.field.text.toString())
             assertTrue(it.result.text.isEmpty())
         }

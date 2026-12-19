@@ -230,7 +230,7 @@ class SkyfallAgent(
         val unavailable = "I couldn't verify the WhatsApp chat. Nothing was typed in a conversation."
         // A corrected or expanded contact name must be visible to the user before navigation.
         if (person != null && !name.equals(spoken, true)) {
-            signals.overlay("Confirm", "Open $name in WhatsApp", 5)
+            signals.overlay("Countdown", "Open $name in WhatsApp", 5)
             if (!signals.confirm(AgentAction.OpenApp("WhatsApp")) || signals.stopped()) return stop(Failure.CANCELLED, "cancelled")
         }
         if (person != null) {
@@ -368,7 +368,7 @@ class SkyfallAgent(
             val target = MessageReaction.target(snap.nodes)
                 ?: return listOf(failed(command, index(), Paths.FAST, "Open a conversation with a visible incoming text."))
             val tap = AgentAction.Tap(target.message.id)
-            signals.overlay("Confirm", "React 👍 to ${target.sender} in Messages", 5)
+            signals.overlay("Countdown", "React 👍 to ${target.sender} in Messages", 5)
             if (!signals.confirm(tap) || signals.stopped()) return listOf(failed(command, index(), Paths.FAST, "cancelled"))
             val started = System.nanoTime()
             val fresh = port.captureScreen()
@@ -611,9 +611,13 @@ class SkyfallAgent(
                     "Draft “$title” · ${start.format(date)} – ${end.format(time)}"
                 }
                 is AgentAction.SearchMaps -> "Search Google Maps for “${action.query}”"
-                else -> "Tap ${target?.label?.ifBlank { target.resourceId } ?: "button"}"
+                else -> when {
+                    target?.label.equals("Send", ignoreCase = true) && FastPath.isSend(clause) -> "Send message"
+                    target?.label.equals("Post", ignoreCase = true) && FastPath.isPost(clause) -> "Publish post"
+                    else -> "Tap ${target?.label?.ifBlank { target.resourceId } ?: "button"}"
+                }
             }
-            signals.overlay("Confirm", preview, 5)
+            signals.overlay("Countdown", preview, 5)
             val holdStart = System.nanoTime()
             val allowed = signals.confirm(action)
             holdMs = (System.nanoTime() - holdStart) / 1_000_000L

@@ -41,6 +41,8 @@ class SkyfallVoice(
     private var failures = 0
     private var localRetries = 0
     private var lastLevelMs = 0L
+    private var readyForSpeech = false
+    private var awaitingFinal = false
     private val restart = Runnable { listen() }
     private val quietTimeout = Runnable {
         if (mode == Mode.COMMAND || mode == Mode.DICTATION) goIdle(null)
@@ -51,6 +53,12 @@ class SkyfallVoice(
     }
 
     val active: Boolean get() = mode != Mode.IDLE
+
+    /** A scheduled restart, an allocated recognizer, and RMS callbacks alone do not prove readiness. */
+    val interruptReady: Boolean get() = mode == Mode.INTERRUPT && readyForSpeech
+
+    /** Keep waiting through onEndOfSpeech: the recognizer may still be decoding "cancel". */
+    val interruptPending: Boolean get() = mode == Mode.INTERRUPT && awaitingFinal
 
     fun startDictation() = begin(Mode.DICTATION)
 
@@ -134,11 +142,18 @@ class SkyfallVoice(
     // listener or a single "active" flag can't identify the retired session.
     private fun listener(session: SpeechRecognizer) = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            if (session === recognizer) main.removeCallbacks(noResponse)
+            if (session !== recognizer) return
+            main.removeCallbacks(noResponse)
+            if (mode == Mode.INTERRUPT) readyForSpeech = true
         }
 
         override fun onBeginningOfSpeech() {
-            if (session === recognizer) main.removeCallbacks(noResponse)
+            if (session !== recognizer) return
+            main.removeCallbacks(noResponse)
+            if (mode == Mode.INTERRUPT) {
+                readyForSpeech = true
+                awaitingFinal = true
+            }
         }
 
         override fun onRmsChanged(rmsdB: Float) {
@@ -170,14 +185,27 @@ class SkyfallVoice(
     }
 
     private fun deliver(bundle: Bundle?, final: Boolean) {
-        val text = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+        val alternatives = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+        if (mode == Mode.INTERRUPT) {
+            // Only a cancellation can come from an alternate hypothesis. Neither "yes" nor
+            // "confirm" can dispatch anything or shorten the remaining cancellation window.
+            if (alternatives.any { VoiceLoop.shouldStop(it.orEmpty(), final, running = true) }) {
+                onStop()
+                return
+            }
+            if (!final && alternatives.any { !it.isNullOrBlank() }) {
+                readyForSpeech = true
+                awaitingFinal = true
+            }
+        }
+        val text = alternatives.firstOrNull().orEmpty()
         if (text.isBlank()) {
             if (final) handleError(SpeechErrors.NO_MATCH)
             return
         }
         main.removeCallbacks(noResponse)
         failures = 0
-        if (mode != Mode.DICTATION && VoiceLoop.shouldStop(text, final, mode == Mode.INTERRUPT)) {
+        if (mode == Mode.COMMAND && VoiceLoop.shouldStop(text, final, running = false)) {
             onStop()
             return
         }
@@ -209,9 +237,17 @@ class SkyfallVoice(
     }
 
     private fun handleError(error: Int) {
+        val unresolved = interruptPending
         if (error == SpeechErrors.INSUFFICIENT_PERMISSIONS) {
             goIdle(SpeechErrors.plain(error))
             onMicDenied()
+            if (unresolved) onStop()
+            return
+        }
+        // After speech begins, even a blank final or ERROR_NO_MATCH can be a lost cancellation.
+        // A quiet recognizer timeout without speech still follows the normal retry path below.
+        if (unresolved) {
+            onStop()
             return
         }
         if (mode != Mode.INTERRUPT && onDevice && !fellBack && SpeechErrors.retryWithDefault(error)) {
@@ -290,6 +326,8 @@ class SkyfallVoice(
     }
 
     private fun release() {
+        readyForSpeech = false
+        awaitingFinal = false
         main.removeCallbacks(noResponse)
         main.removeCallbacks(restart)
         val session = recognizer ?: return

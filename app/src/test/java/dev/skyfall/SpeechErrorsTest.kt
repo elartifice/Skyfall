@@ -82,6 +82,27 @@ class SpeechErrorsTest {
     }
 
     @Test
+    fun cancelPhrasesMustOccupyTheEntireRecognitionResult() {
+        for (phrase in listOf(
+            "cancel", "CANCEL IT.", "Please, cancel!", "Cancel that, please.", "cancel, cancel",
+            "Stop!", "stop it", "Para", "¡Cancela!", "Cancelar", "Por favor, cancela eso.",
+            "cancela esto", "cancélalo", "Cancélala, por favor", "cancela, cancela", "páralo",
+        )) {
+            assertTrue(phrase, VoiceLoop.shouldStop(phrase, final = false, running = true))
+            assertTrue(phrase, VoiceLoop.shouldStop(phrase, final = true, running = true))
+            assertFalse(phrase, VoiceLoop.shouldStop(phrase, final = false, running = false))
+        }
+        for (words in listOf(
+            "", " ", "confirm", "yes", "confirmar", "type cancel", "tap cancel", "stopwatch",
+            "don't cancel", "do not stop", "no canceles", "para mañana", "cancel and open Clock",
+            "send cancel", "type please cancel", "cancelled", "cancel my appointment",
+        )) {
+            assertFalse(words, VoiceLoop.shouldStop(words, final = false, running = true))
+            assertFalse(words, VoiceLoop.shouldStop(words, final = true, running = true))
+        }
+    }
+
+    @Test
     fun silenceIsOnlyTimeoutAndNoMatch() {
         assertTrue(SpeechErrors.isSilence(SpeechErrors.SPEECH_TIMEOUT))
         assertTrue(SpeechErrors.isSilence(SpeechErrors.NO_MATCH))

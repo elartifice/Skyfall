@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Skyfall</string>
-    <string name="accessibility_description">Skyfall usa el texto y los controles en pantalla para ejecutar comandos de voz o escritos. Toca el acceso directo o el indicador de estado para escuchar. Toca de nuevo o di «para» para terminar. Tienes cinco segundos para cancelar la escritura y los envíos reconocidos. Revisa el contenido privado antes de activar el envío opcional de capturas en Ajustes.</string>
+    <string name="accessibility_description">Skyfall usa el texto y los controles en pantalla para ejecutar comandos de voz o escritos. Toca el acceso directo o el indicador de estado para escuchar. Toca de nuevo o di «para» para terminar. Al terminar la cuenta atrás, la acción se ejecuta automáticamente. Toca Cancelar para detenerla. Si diste la orden por voz, también puedes decir «cancela». Revisa el contenido privado antes de activar el envío opcional de capturas en Ajustes.</string>
     <string name="listening_notification">El micrófono está activo para órdenes de voz.</string>
     <string name="listen_hint">Di una orden. Di stop o para cuando termines.</string>
     <string name="mic_then_pill">Permite el micrófono y vuelve a tocar la pastilla.</string>
@@ -147,7 +147,9 @@
     <string name="pill_ready">En el dispositivo</string>
     <string name="pill_listening">Escuchando</string>
     <string name="pill_working">Trabajando</string>
-    <string name="pill_confirm">Confirmar</string>
+    <string name="pill_runs_in">Se hará en %1$d s</string>
+    <string name="pill_say_cancel">Di «cancela» para detenerlo.</string>
+    <string name="pill_preparing">Preparando</string>
     <string name="pill_stopping">Parando</string>
     <string name="pill_speech">Voz</string>
     <string name="pill_checking">Comprobando</string>

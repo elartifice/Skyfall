@@ -7,10 +7,14 @@ object VoiceLoop {
     /** SpeechRecognizer.ERROR_SPEECH_TIMEOUT and ERROR_NO_MATCH. */
     fun isSilence(errorCode: Int): Boolean = SpeechErrors.isSilence(errorCode)
 
-    fun isStop(utterance: String): Boolean {
-        val word = utterance.trim().lowercase().trimEnd('.', '!', '?', '。')
-        return word in setOf("stop", "para", "cancel", "cancelar", "cancela")
-    }
+    private val punctuation = Regex("""[\s\p{Zs},.?!¡¿…。]+""")
+    private val stopPhrase = Regex(
+        """(?:please )?(?:stop(?: it| that| stop)?|cancel(?: it| that| cancel)?)(?: please)?|""" +
+            """(?:por favor )?(?:para|cancelar|cancela(?: eso| esto| cancela)?|canc[eé]lal[oa]|p[áa]ral[oa])(?: por favor)?""",
+    )
+
+    fun isStop(utterance: String): Boolean =
+        stopPhrase.matches(punctuation.replace(utterance.lowercase(), " ").trim())
 
     // A partial "stop" can still become "stopwatch". During a running action
     // only cancellation is accepted, so err on the side of stopping early.

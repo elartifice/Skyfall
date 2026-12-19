@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Skyfall</string>
-    <string name="accessibility_description">Skyfall uses screen text and controls to carry out voice or typed commands. Tap the shortcut or status pill to listen. Tap again or say stop to finish. Typing and recognized send actions have a five-second cancel window. Review private content before enabling optional screenshot sharing in Settings.</string>
+    <string name="accessibility_description">Skyfall uses screen text and controls to carry out voice or typed commands. Tap the shortcut or status pill to listen. Tap again or say stop to finish. When the countdown ends, the action runs automatically. Tap Cancel to stop it. During voice commands, you can also say “cancel”. Review private content before enabling optional screenshot sharing in Settings.</string>
     <string name="listening_notification">Microphone is on for voice commands.</string>
     <string name="listen_hint">Say a command. Say stop or para when you are done.</string>
     <string name="mic_then_pill">Allow the microphone, then tap the pill again.</string>
@@ -147,7 +147,9 @@
     <string name="pill_ready">On-device</string>
     <string name="pill_listening">Listening</string>
     <string name="pill_working">Working</string>
-    <string name="pill_confirm">Confirm</string>
+    <string name="pill_runs_in">Runs in %1$d s</string>
+    <string name="pill_say_cancel">Say “cancel” to stop.</string>
+    <string name="pill_preparing">Getting ready</string>
     <string name="pill_stopping">Stopping</string>
     <string name="pill_speech">Speech</string>
     <string name="pill_checking">Checking</string>

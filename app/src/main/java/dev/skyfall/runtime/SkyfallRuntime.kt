@@ -30,6 +30,7 @@ import dev.skyfall.access.SkyfallAccessibilityService
 import dev.skyfall.access.WifiStatus
 import dev.skyfall.agent.SkyfallAgent
 import dev.skyfall.core.AgentAction
+import dev.skyfall.core.CancelWindow
 import dev.skyfall.core.CommandRun
 import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
@@ -72,6 +73,7 @@ data class OverlayUi(
     val title: String = "Idle",
     val subtitle: String = "",
     val countdownSec: Int? = null,
+    val voiceCancel: Boolean = false,
     val busy: Boolean = false,
     /** Exact recognizer text. Empty collapses the pill back to the chip. */
     val transcript: String = "",
@@ -258,7 +260,7 @@ class SkyfallRuntime(context: Context) {
         finishTrampoline()
         forceReleaseMic()
         if (_busy.value) {
-            showOverlay("Stopping", "Cancelled")
+            showOverlay("Stopping", app.getString(R.string.step_cancelled))
         } else {
             stop.set(false)
             showIdle()
@@ -439,7 +441,7 @@ class SkyfallRuntime(context: Context) {
                 _busy.value = false
                 if (fromVoice) finishVoiceCommand() else showIdle()
                 stop.set(false)
-                if (!cancelled && result != null) {
+                if (result != null && (!cancelled || result.detail == "cancelled" && requireUnlocked())) {
                     showFeedback(result, SystemClock.elapsedRealtime() - started)
                 }
             }
@@ -482,12 +484,15 @@ class SkyfallRuntime(context: Context) {
     /** Keep the result visible in the current app while listening for the next command. */
     private fun showFeedback(step: StepLog, elapsedMs: Long) {
         val answer = step.executed && step.tool == "answer"
+        val cancelled = !step.executed && step.detail == "cancelled"
         val title = when {
+            cancelled -> app.getString(R.string.step_cancelled)
             !step.executed -> app.getString(R.string.step_failed)
             answer -> app.getString(R.string.pill_answer)
             else -> app.getString(R.string.step_done) + " · " + StepPhrase.duration(elapsedMs)
         }
         val detail = when {
+            cancelled -> ""
             answer -> step.args["text"].orEmpty().ifBlank { step.detail }
             step.forReview -> step.detail
             !step.executed -> step.detail
@@ -496,6 +501,7 @@ class SkyfallRuntime(context: Context) {
         showOverlay(title, detail.take(320))
         feedback = scope.launch {
             delay(when {
+                cancelled -> 1_800L
                 answer -> 10_000L
                 step.forReview -> 5_000L
                 !step.executed -> 4_000L
@@ -568,7 +574,10 @@ class SkyfallRuntime(context: Context) {
             subtitle = subtitle,
             countdownSec = countdownSec,
             busy = busy,
-            transcript = shownTranscript(),
+            // The action preview already contains the relevant words. Avoid
+            // repeating them above the countdown or a cancellation receipt.
+            transcript = if (countdownSec != null || title == app.getString(R.string.step_cancelled)) "" else shownTranscript(),
+            voiceCancel = countdownSec != null && voiceCommand && voice.interruptReady,
             listening = _listening.value,
             level = if (_listening.value) _level.value else 0f,
         )
@@ -748,21 +757,26 @@ class SkyfallRuntime(context: Context) {
         override suspend fun confirm(action: AgentAction): Boolean {
             val token = cancelTick.get()
             val preview = _overlay.value.subtitle.ifBlank { action.display() }
-            // Time in deep sleep is never part of the user's cancellation window.
-            val deadline = SystemClock.uptimeMillis() + dev.skyfall.core.WriteActionSafeguard.HOLD_MS
+            val window = CancelWindow(voiceCommand)
             while (true) {
                 if (cancelTick.get() != token || stopped()) return false
                 if (service == null || pillDismissed || !OverlayPill.canCancel()) return false
                 if (voiceCommand && !voice.active) return false
-                val left = deadline - SystemClock.uptimeMillis()
-                if (left <= 0) return true
-                showOverlay(
-                    "Confirm",
-                    preview,
-                    countdownSec = ((left + 999) / 1000).toInt(),
-                    busy = true,
+                val phase = window.tick(
+                    SystemClock.uptimeMillis(),
+                    ready = !voiceCommand || voice.interruptReady,
+                    pendingSpeech = voiceCommand && voice.interruptPending,
                 )
-                delay(100)
+                val title = when (phase) {
+                    CancelWindow.Phase.ABORT -> return false
+                    CancelWindow.Phase.RUN -> return true
+                    CancelWindow.Phase.PREPARING -> app.getString(R.string.pill_preparing)
+                    CancelWindow.Phase.RESOLVING ->
+                        if (voice.interruptPending) app.getString(R.string.pill_listening) else "Countdown"
+                    CancelWindow.Phase.COUNTING -> "Countdown"
+                }
+                showOverlay(title, preview, countdownSec = window.secondsLeft.coerceAtLeast(1), busy = true)
+                delay(50)
             }
         }
 

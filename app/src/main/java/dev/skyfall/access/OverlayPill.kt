@@ -117,6 +117,13 @@ object OverlayPill {
             setPadding(px(12), 0, px(12), px(4))
             visibility = View.GONE
         }
+        val cancelVoice = TextView(service).apply {
+            setTextColor(colors.ink)
+            textSize = 13f
+            setPadding(px(12), 0, px(12), px(4))
+            text = service.getString(R.string.pill_say_cancel)
+            visibility = View.GONE
+        }
         val body = TextView(service).apply {
             setTextColor(colors.muted)
             textSize = 12f
@@ -134,6 +141,7 @@ object OverlayPill {
             }
             accessibilityPaneTitle = service.getString(R.string.app_name)
             addView(header)
+            addView(cancelVoice)
             addView(transcript)
             addView(body)
         }
@@ -165,9 +173,9 @@ object OverlayPill {
                 PillLayout.clampY(savedY, px(44), screenH, status, edge)
             }
         }
-        dragArea.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
-        transcript.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
-        body.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
+        listOf(dragArea, transcript, cancelVoice, body).forEach { view ->
+            view.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
+        }
         try {
             manager.addView(pill, params)
         } catch (error: WindowManager.BadTokenException) {
@@ -185,7 +193,7 @@ object OverlayPill {
         val job = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = job
         job.launch {
-            runtime.overlay.collect { render(it) }
+            runtime.overlay.collect { render(it, close, cancelVoice) }
         }
         return true
     }
@@ -265,7 +273,7 @@ object OverlayPill {
         }
     }
 
-    private fun render(state: OverlayUi) {
+    private fun render(state: OverlayUi, closeButton: TextView, cancelHint: TextView) {
         val view = root ?: return
         val service = serviceRef ?: return
         view.visibility = if (state.visible) View.VISIBLE else View.GONE
@@ -277,11 +285,15 @@ object OverlayPill {
         val countdown = state.countdownSec
         val subtitle = state.subtitle
         val showStatus = PillChrome.showSubtitle(state.title, subtitle, hint)
-        val key = "${state.visible}|${state.title}|$subtitle|$showStatus|${state.transcript}|${state.listening}|${state.busy}|$countdown"
+        val key = "${state.visible}|${state.title}|$subtitle|$showStatus|${state.transcript}|${state.listening}|${state.busy}|$countdown|${state.voiceCancel}"
         if (key == lastKey) return
         val title = chipLabel(service, state.title)
         // Keep the remaining time visible even when the preview spans several lines.
-        titleView?.text = if (countdown == null) title else "$title · ${countdown}s"
+        titleView?.text = if (countdown != null && state.title == "Countdown") {
+            service.getString(R.string.pill_runs_in, countdown)
+        } else title
+        closeButton.visibility = if (countdown == null) View.VISIBLE else View.GONE
+        cancelHint.visibility = if (state.voiceCancel) View.VISIBLE else View.GONE
         statusView?.maxLines = if (state.busy && countdown == null) 2 else 4
         statusView?.text = subtitle
         statusView?.visibility = if (showStatus) View.VISIBLE else View.GONE
@@ -294,6 +306,7 @@ object OverlayPill {
         stopButton?.text = service.getString(if (countdown == null) R.string.pill_stop else R.string.pill_cancel)
         val spoken = buildString {
             append(titleView?.text ?: "")
+            if (state.voiceCancel) append(". ").append(cancelHint.text)
             if (state.transcript.isNotEmpty()) append(". ").append(state.transcript)
             if (showStatus) append(". ").append(subtitle)
         }
@@ -359,7 +372,6 @@ object OverlayPill {
             "ready" -> R.string.pill_ready
             "listening" -> R.string.pill_listening
             "working" -> R.string.pill_working
-            "confirm" -> R.string.pill_confirm
             "stopping" -> R.string.pill_stopping
             "speech" -> R.string.pill_speech
             "checking" -> R.string.pill_checking

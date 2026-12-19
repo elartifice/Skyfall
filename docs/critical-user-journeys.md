@@ -2,6 +2,15 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
+## Cancellation on 0.1.22
+
+Use the local message test form or a simulated outbox for this check. Say “Type hello and send a message.” Each preview runs after five seconds. Saying “confirm” never speeds it up.
+
+1. Stay quiet for both previews. Expect one draft followed by one send.
+2. Repeat and say “cancel” during the Send countdown. Expect **Cancelled**, the draft still visible and no send, even after the timer would have expired. In Spanish, try “cancela.”
+3. Try a typed command. Expect a **Cancel** button with no microphone prompt. Tap it before the countdown ends.
+4. For a voice command the timer waits for the recognizer. Test an interruption near the deadline and a disconnected microphone. Unresolved speech or a microphone that stays unavailable should cancel the pending action.
+
 ## Diagnosing Gemini and WhatsApp on 0.1.21
 
 1. In **Settings → Vision**, select Gemini and check the model. An empty model setting now uses Gemini 3.5 Flash-Lite. A saved model ID stays selected. Choose **Custom model ID** to inspect or edit an unlisted ID.
