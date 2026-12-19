@@ -31,6 +31,7 @@ class SkyfallVoice(
     private val onMicDenied: () -> Unit,
     private val onLevel: (Float) -> Unit = {},
     private val allowSystemSpeech: () -> Boolean = { false },
+    private val onUnresolved: () -> Unit = onStop,
 ) {
     private val app = context.applicationContext
     private var recognizer: SpeechRecognizer? = null
@@ -241,13 +242,13 @@ class SkyfallVoice(
         if (error == SpeechErrors.INSUFFICIENT_PERMISSIONS) {
             goIdle(SpeechErrors.plain(error))
             onMicDenied()
-            if (unresolved) onStop()
+            if (unresolved) onUnresolved()
             return
         }
         // After speech begins, even a blank final or ERROR_NO_MATCH can be a lost cancellation.
         // A quiet recognizer timeout without speech still follows the normal retry path below.
         if (unresolved) {
-            onStop()
+            onUnresolved()
             return
         }
         if (mode != Mode.INTERRUPT && onDevice && !fellBack && SpeechErrors.retryWithDefault(error)) {

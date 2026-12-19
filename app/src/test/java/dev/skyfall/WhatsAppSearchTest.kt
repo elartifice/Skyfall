@@ -137,6 +137,19 @@ class WhatsAppSearchTest {
         assertFalse(WhatsAppSearch.canSelectVisible(results))
     }
 
+    @Test fun alternateCombinedBarsPermitReadingTheListOnlyWhileIdle() {
+        for (resource in listOf("my_search_bar", "persistent_search_bar", "wds_search_bar")) {
+            val hint = inline.copy(resourceId = resource, contentDescription = "Pregunta a Meta AI o busca")
+            val nodes = listOf(chats, hint, row, title)
+            assertTrue(resource, WhatsAppSearch.canSelectVisible(nodes))
+            assertEquals(AgentAction.Tap(row.id), NodeRebind.align(AgentAction.Tap(row.id), nodes, nodes))
+            assertNull(WhatsAppSearch.button(nodes))
+            assertNull(WhatsAppSearch.field(nodes, name))
+            assertNull(NodeRebind.align(AgentAction.Type(hint.id, name), nodes, nodes))
+            assertNull(NodeRebind.align(AgentAction.Tap(row.id), nodes, nodes - hint + hint.copy(focused = true)))
+        }
+    }
+
     @Test fun newChatRequiresIndependentChatsContextAndFreshUniqueButton() {
         val nodes = listOf(chats, inline, newChat)
         val tap = AgentAction.Tap(newChat.id)

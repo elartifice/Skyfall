@@ -1,5 +1,6 @@
 package dev.skyfall
 
+import dev.skyfall.core.SpokenContacts
 import dev.skyfall.core.SpokenContacts.Person
 import dev.skyfall.core.SpokenContacts.candidates
 import org.junit.Assert.assertEquals
@@ -30,6 +31,19 @@ class SpokenContactsTest {
         assertEquals(listOf(people.last()), candidates("Marc Lee", people))
         val ties = listOf(saved, saved.copy(id = 5), Person(6, "Mark San Lopez"), Person(7, "Marc Sanz Lopez"))
         assertEquals(ties, candidates("Mark San Lopez", ties))
+    }
+
+    @Test fun eitherSurnameIsANavigationHintAndAllCompetingPeopleRemainVisible() {
+        for (spoken in listOf("Marc", "Marc Sanz", "Marc López", "Mark San", "Mark San Lopez")) {
+            assertEquals(spoken, listOf(saved), SpokenContacts.openingCandidates(spoken, listOf(saved)))
+        }
+        val both = listOf(saved, Person(7, "Mark Lopez"), Person(9, "Marc Torres López"))
+        assertEquals(both, SpokenContacts.openingCandidates("Marc Lopez", both))
+        assertEquals(listOf(both[1]), candidates("Marc Lopez", both))
+        for (bad in listOf("López", "Mark Sand", "Mark Lopes", "San Lopez", "Marc\nSanz", "Marc then send")) {
+            assertTrue(bad, SpokenContacts.openingCandidates(bad, listOf(saved)).isEmpty())
+        }
+        assertTrue(SpokenContacts.openingCandidates("Mark Lopez", listOf(saved, saved.copy(name = "Ana"))).isEmpty())
     }
 
     @Test fun shortNamesUseWholeTokensAndLongNamesCanHaveCompoundParts() {

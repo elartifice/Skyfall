@@ -32,6 +32,11 @@ object WhatsAppOpen {
     private val byName = Regex("""^(?:(?:the|my) name|(?:el|mi) nombre(?: de)?|(?:the )?person (?:named|called)) """)
     private val objectSuffix = Regex("""(?:'s| s)? $NOUN$""")
     private val searchThenOpen = Regex(""" (?:and open (?:it|the chat|the conversation)|y abre (?:el chat|la conversaci[oó]n))$""")
+    private const val CHAT = """(?:chat|conversation|thread|conversaci[oó]n)"""
+    private val byPosition = Regex(
+        """(?:the |my |el |la |mi )?(?:(?:visible )?$CHAT (?:number |n[uú]mero |# ?)?(\w+)|""" +
+            """(\w+) (?:visible )?(?:$CHAT|one))(?: in the list| from the top| on the list| de la lista| visible)?""",
+    )
     private val notName = Regex(
         """$START(?:new|chats|calls|archived|settings|updates|business|search|contacts|tap|press|click|select|""" +
             """type|write|send|call|delete|swipe|scroll|reply|add|block|post|go|open|launch|show|find|look|""" +
@@ -55,6 +60,19 @@ object WhatsAppOpen {
         val words = spaces.replace(command.lowercase().replace('’', '\''), " ")
             .trim(' ').trimStart('¿', '¡').trimEnd('.', '?', '!').trim(' ')
         return polite.replace(question.replaceFirst(polite.replace(words, ""), ""), "")
+    }
+
+    /** A single request for a visible chat. Never accept a name, trailing instruction or draft here. */
+    fun ordinal(command: String): Int? {
+        if (unsafe.containsMatchIn(command)) return null
+        val words = normalize(command)
+        val raw = when {
+            app.containsMatchIn(words) -> explicitName(words)
+            verb.containsMatchIn(words) -> verb.replaceFirst(words, "")
+            else -> null
+        } ?: return null
+        val match = byPosition.matchEntire(raw) ?: return null
+        return ChatTargets.positionOf(match.groupValues[1].ifBlank { match.groupValues[2] })
     }
 
     /** The refusal boundary is wider than the accepted grammar, including incomplete names and chains. */
@@ -119,13 +137,13 @@ object WhatsAppOpen {
         }
     }
 
-    /** Optional hint only. The caller must rule out an installed app and require a saved contact. */
+    /** A bare name is only meaningful in WhatsApp. Never reinterpret known app or navigation names. */
     fun contextualFullName(command: String): String? {
         if (unsafe.containsMatchIn(command)) return null
         val words = normalize(command)
         if (!words.startsWith("open ") && !words.startsWith("abre ")) return null
         val name = words.substringAfter(' ')
-        if (appWords.containsMatchIn(name) || name.split(' ').count { it.length >= 2 } < 3) return null
+        if (appWords.containsMatchIn(name)) return null
         return validated(name)
     }
 

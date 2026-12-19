@@ -3,6 +3,7 @@ package dev.skyfall
 import dev.skyfall.core.AgentAction
 import dev.skyfall.core.Bounds
 import dev.skyfall.core.ChatTargets
+import dev.skyfall.core.NodeRebind
 import dev.skyfall.core.RawNode
 import dev.skyfall.core.UiNode
 import dev.skyfall.core.UiTreeCompactor
@@ -56,6 +57,42 @@ class ChatTargetsTest {
         assertEquals(AgentAction.Tap(12), ChatTargets.match("Open the fourth chat", rows))
         assertNull(ChatTargets.match("Open the fifth chat", rows))
         assertNull(ChatTargets.match("Open the second chat", rows.filterNot { it.id == 5 }))
+    }
+
+    @Test fun standalonePositionCountsRealConversationsIncludingGroupsButNeverSelectsTheAvatarOrHeader() {
+        val nested = item(15, "More", 300, "conversations_row_content").copy(
+            bounds = Bounds(40, 300, 390, 385), depth = 3)
+        val wrapper = item(16, "", 300, "conversations_row_header").copy(
+            clickable = false, bounds = Bounds(40, 302, 390, 350))
+        val partial = item(17, "", 590)
+        val screen = (rows + nested + wrapper + partial).reversed()
+        assertEquals(4, ChatTargets.visibleCount(screen))
+        assertEquals(AgentAction.Tap(7), ChatTargets.visiblePosition(2, screen))
+        assertEquals(AgentAction.Tap(10), ChatTargets.visiblePosition(3, screen))
+        assertNull(ChatTargets.visiblePosition(5, screen))
+        assertNull(ChatTargets.match("Open the third chat", screen))
+        assertNull(ChatTargets.openingRow("Marc", false, screen - screen.single { it.id == 8 }))
+        val moved = screen.map { if (it.id == 11) it.copy(text = "Another group") else it }
+        assertNull(NodeRebind.align(AgentAction.Tap(7), screen, moved))
+        assertNull(NodeRebind.align(AgentAction.Tap(10), screen, moved))
+    }
+
+    @Test fun ordinalCannotChooseAContactPickerSearchResultOrCallsRow() {
+        for (marker in listOf(
+            item(15, "Calls", 0, "TabBarButton_Calls").copy(selected = true),
+            item(15, "Lee", 0, "search_input").copy(editable = true, focused = true),
+            child(15, "Lee", 0, "contactpicker_row_name"),
+            child(15, "Messages", 0, "search_section_header"),
+        )) {
+            assertNull(marker.resourceId, ChatTargets.visiblePosition(2, rows + marker))
+            assertNull(marker.resourceId, NodeRebind.align(AgentAction.Tap(7), rows, rows + marker))
+        }
+        assertNull(ChatTargets.visiblePosition(2, rows.map { it.copy(packageName = "another.app") }))
+        assertNull(ChatTargets.visiblePosition(2, rows.filterNot { it.id == 5 }))
+        assertNull(ChatTargets.visiblePosition(2, rows + item(15, "Marc Silva", 700) +
+            child(16, "Marc Silva", 700, "conversations_row_contact_name")))
+        assertNull(ChatTargets.match("Open the 2rd chat", rows))
+        assertNull(ChatTargets.match("Open the chat with 2", rows))
     }
 
     @Test

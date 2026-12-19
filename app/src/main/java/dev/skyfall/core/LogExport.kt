@@ -8,6 +8,7 @@ data class CommandRun(
     val steps: List<StepLog>,
     val pass: Boolean?,
     val atEpochMs: Long,
+    val trace: RunTrace? = null,
 )
 
 object LogExport {
@@ -23,18 +24,19 @@ object LogExport {
         backend: String,
     ): String {
         val payload = linkedMapOf(
-            "schema" to "skyfall-diagnostics-3",
+            "schema" to "skyfall-diagnostics-4",
             "backend" to backend.takeIf { it in backends },
             "fastPathBudgetMs" to StandardEval.FAST_PATH_BUDGET_MS,
             "commands" to runs.mapIndexed { index, run ->
                 linkedMapOf(
                     "run" to (index + 1),
                     "pass" to run.pass,
+                    "trace" to run.trace,
                     "steps" to run.steps.map { step ->
                         linkedMapOf(
                             "step" to step.step,
                             "path" to (step.path.takeIf { it in routes } ?: "unknown"),
-                            "tool" to (step.tool.takeIf { it in tools } ?: "unknown"),
+                            "tool" to (step.tool.takeIf { it in tools } ?: if (step.tool.isEmpty()) "none" else "unknown"),
                             "ttftMs" to step.ttftMs,
                             "totalMs" to step.totalMs,
                             "executed" to step.executed,

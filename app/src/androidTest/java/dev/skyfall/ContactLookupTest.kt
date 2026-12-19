@@ -5,6 +5,7 @@ import android.app.UiAutomation
 import android.content.ContentProviderOperation
 import android.content.ContentResolver
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Phone
@@ -56,17 +57,29 @@ class ContactLookupTest {
         val resolver = context.contentResolver
         assumeTrue("Grant READ_CONTACTS to the debug app for this run",
             context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
-        // Check for existing data without reading any names or phone values.
-        assumeTrue("Requires an empty local address book", resolver.query(
+        // A demo address book may already exist. Never merge with, update or remove
+        // another fixture. Reject both name and number collisions before inserting.
+        fun localCount() = resolver.query(
             RawContacts.CONTENT_URI, arrayOf(RawContacts._ID), "${RawContacts.DELETED} = 0", null, null,
-        )?.use { !it.moveToFirst() } == true)
-
+        )?.use { it.count }
+        val originalCount = requireNotNull(localCount())
+        val phoneLookup = ContactsContract.PhoneLookup.CONTENT_FILTER_URI
+        for (number in listOf("+12025550181", "+12025550182")) {
+            assumeTrue("Fixture number is already in use", resolver.query(
+                Uri.withAppendedPath(phoneLookup, Uri.encode(number)),
+                arrayOf(ContactsContract.PhoneLookup._ID), null, null, null,
+            )?.use { !it.moveToFirst() } == true)
+        }
         val lookup = DeviceContacts(context)
         val spoken = "Mark San Lopez"
         runBlocking {
+            assumeTrue("Fixture name is already in use", lookup.openingCandidates("Marc")?.isEmpty() == true)
             withContact(automation, resolver, "Marc Sanz López", "+12025550181") { first ->
                 assertTrue("Expected a single match with the provider's ID and accented label",
                     lookup.candidates(spoken) == listOf(first))
+                for (request in listOf("Marc", "Mark", "Marc Sanz", "Mark San", "Marc Lopez", "Mark San Lopez")) {
+                    assertTrue("Expected a single match for $request", lookup.openingCandidates(request) == listOf(first))
+                }
                 assertTrue(lookup.isCurrent(first))
                 assertFalse(lookup.isCurrent(first.copy(name = spoken)))
 
@@ -75,6 +88,7 @@ class ContactLookupTest {
                     val choices = checkNotNull(lookup.candidates(spoken)) { "Contact lookup unavailable" }
                     assertTrue("Both identities must survive an exact spelling collision",
                         choices.size == 2 && choices.toSet() == setOf(first, second))
+                    assertTrue(lookup.openingCandidates("Marc")?.toSet() == setOf(first, second))
                     assertTrue(lookup.isCurrent(second))
                     second
                 }.let { removed ->
@@ -82,6 +96,7 @@ class ContactLookupTest {
                     assertTrue(lookup.candidates(spoken) == listOf(first))
                 }
             }
+            assertTrue("The original address book count must be unchanged", originalCount == localCount())
             assertTrue("Test contacts should have been removed", lookup.candidates(spoken) == emptyList<Person>())
         }
     }

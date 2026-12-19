@@ -56,6 +56,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.skyfall.R
+import dev.skyfall.runtime.ReportState
+import dev.skyfall.runtime.ReportStatus
 import dev.skyfall.core.CommandRun
 import dev.skyfall.core.GeminiModel
 import dev.skyfall.model.VisionClient
@@ -103,6 +105,10 @@ fun SettingsScreen(
     onCheckUpdate: () -> Unit,
     onStartUpdate: () -> Unit,
     onExport: () -> Unit,
+    report: ReportState = ReportState(ReportStatus.OFF),
+    onStartReport: () -> Unit = {},
+    onStopReport: () -> Unit = {},
+    onRetryReport: () -> Unit = {},
     modifier: Modifier = Modifier,
     allowSystemSpeech: Boolean = false,
     onSystemSpeech: (Boolean) -> Unit = {},
@@ -198,6 +204,31 @@ fun SettingsScreen(
                 Text(stringResource(R.string.check_updates))
             }
         }
+        Group(stringResource(R.string.test_report)) {
+            Text(stringResource(R.string.report_details), style = MaterialTheme.typography.bodySmall)
+            if (report.active) {
+                val deadline = java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.SHORT, java.text.DateFormat.SHORT,
+                ).format(java.util.Date(report.until))
+                val label = when (report.status) {
+                    ReportStatus.SAVED -> R.string.report_saved
+                    ReportStatus.ERROR -> R.string.report_error
+                    else -> R.string.report_writing
+                }
+                Text(stringResource(label, report.count, deadline), style = MaterialTheme.typography.bodyMedium)
+                if (report.status == ReportStatus.ERROR) {
+                    OutlinedButton(onClick = onRetryReport) { Text(stringResource(R.string.report_retry)) }
+                }
+                OutlinedButton(onClick = onStopReport) { Text(stringResource(R.string.report_stop)) }
+            } else {
+                if (report.status == ReportStatus.SETUP_FAILED || report.status == ReportStatus.EXPIRED) {
+                    Text(stringResource(if (report.status == ReportStatus.EXPIRED) R.string.report_expired else R.string.report_setup_failed))
+                }
+                OutlinedButton(onClick = onStartReport, enabled = !busy) {
+                    Text(stringResource(R.string.report_start))
+                }
+            }
+        }
         Group(stringResource(R.string.section_developer)) {
             Text(stringResource(R.string.developer_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(
@@ -210,6 +241,15 @@ fun SettingsScreen(
             }
             runs.forEach { run ->
                 Text(run.utterance, style = MaterialTheme.typography.titleSmall)
+                run.trace?.let { trace ->
+                    val screens = trace.screens.joinToString(" → ") { "${it.area} (${it.kept}/${it.inspected})" }
+                    Text(
+                        "${trace.kind} · ${trace.engines.joinToString(" → ")} · ${trace.durationMs} ms" +
+                            if (screens.isEmpty()) "" else "\n$screens",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
                 run.steps.forEach { step ->
                     Text(
                         "${step.path}  ${step.parsed.ifBlank { step.action }}",

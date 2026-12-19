@@ -8,6 +8,7 @@ object ManualScreens {
         "com.android.permissioncontroller", "com.google.android.permissioncontroller",
         "com.android.systemui", "com.google.android.gms", "com.android.vending",
         "com.android.managedprovisioning", "com.android.intentresolver",
+        "com.android.documentsui", "com.google.android.documentsui",
     )
 
     fun isSystemPrompt(pkg: String): Boolean = pkg in protected ||

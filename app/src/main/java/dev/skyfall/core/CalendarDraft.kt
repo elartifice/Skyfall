@@ -82,10 +82,15 @@ sealed interface CalendarDraft {
             return Ready(title, instant.toEpochMilli(), finish.toInstant(offset).toEpochMilli(), zone.id)
         }
 
-        private fun explicit24Hour(start: List<String>, end: List<String>): Boolean {
-            val pair = listOf(start, end)
-            return pair.all { it[1].length == 2 && ':' in it[0] && it[2].isNotEmpty() } &&
-                pair.any { it[1].startsWith('0') || it[1].toInt() > 12 }
+        private fun explicit24Hour(vararg times: List<String>): Boolean =
+            times.all { it[1].length == 2 && ':' in it[0] && it[2].isNotEmpty() } &&
+                times.any { it[1].startsWith('0') || it[1].toInt() > 12 }
+
+        /** A correction has no second time to supply the missing AM/PM. */
+        internal fun correctionTime(text: String): LocalTime? {
+            val parts = time.matchEntire(text)?.groupValues ?: return null
+            if (parts[3].isEmpty() && !explicit24Hour(parts)) return null
+            return localTime(parts, parts[3])
         }
 
         private fun localTime(parts: List<String>, period: String): LocalTime? {

@@ -2,6 +2,22 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
+## Diagnosing a phone test on 0.1.23
+
+1. If you want one rolling report, open **Settings → Test report → Choose file for 24 hours**. Save the new file in a private folder on Drive or in local storage. Check the saved count after a command. Only the chosen provider handles sync. Anyone with access to the file can see app categories, timing and outcomes. **Stop updating file** ends the session and leaves the file in place. Delete it from the provider when finished.
+2. On WhatsApp's **Chats** tab, with search closed and at least three conversations visible, say “Open the second chat.” Verify the title, return to Chats and repeat with “Open the third chat.” Count visible conversations, including groups. No message should be written. Try a saved contact by name, then by first name and second surname. Check any suggested correction. Two matching contacts should prompt for a more specific name.
+3. Say “Open my calendar.” In a new event, tap the start time and say “Change the time to 3:30 PM.” Check the hour, minute and AM/PM. Review the picker and save or discard the event yourself. If the picker has no start or end label, use “the time” while it is open.
+4. Watch the floating bubble. **Fast** uses on-device rules. **Local** means the phone model is scoring controls. **Gemini** or **Cloud** indicates a hosted request has started. A badge alone does not establish that the action worked.
+
+The version 4 report keeps the last 100 new commands during the session. It excludes spoken and typed text, contacts, screen text, images and keys. Read each run's `trace` alongside its step outcomes.
+
+| What to check | Evidence |
+| --- | --- |
+| Did Android expose the expected app and controls? | Compare `area`, `inspected`, `kept`, `controls` and `limited`. A successful app launch alone does not establish that its contents are ready. |
+| Could Skyfall identify chats or contacts? | Compare `position`, `recognizedRows` and `canSelectVisible` for a position request. For names check `contactWords`, `contactMatch` and `profileOpened`. |
+| Was Calendar ready to change the time? | Compare `timePicker`, `pickerRecognized` and `newEventRecognized`. An unsupported picker should leave OK and Save untouched. |
+| Which model ran, and why did it stop? | Check `engines`, `localNodes`, `candidates`, `advice`, `screenshotRequested`, `requestStarted`, `stopCause` and the step's failure reason. |
+
 ## Cancellation on 0.1.22
 
 Use the local message test form or a simulated outbox for this check. Say “Type hello and send a message.” Each preview runs after five seconds. Saying “confirm” never speeds it up.

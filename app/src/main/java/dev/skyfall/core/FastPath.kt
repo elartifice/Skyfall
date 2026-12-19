@@ -76,6 +76,10 @@ object FastPath {
         if (collapsed.isEmpty() || isScreenQuestion(collapsed)) return null
 
         when (collapsed.lowercase()) {
+            "open my calendar", "show my calendar", "show calendar", "open google calendar",
+            "show google calendar", "go to my calendar", "open the calendar", "go to calendar",
+            "abre el calendario", "abre mi calendario", "abre calendario", "muestra mi calendario" ->
+                return AgentAction.OpenApp("Calendar")
             "abre las alarmas" -> return AgentAction.OpenPage(AgentAction.Page.ALARMS)
             "abre bluetooth" -> return AgentAction.OpenSettings(SettingsIntents.BLUETOOTH)
             "crea un evento" -> return AgentAction.OpenPage(AgentAction.Page.EVENT)

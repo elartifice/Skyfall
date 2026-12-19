@@ -13,6 +13,8 @@ object WhatsAppSearch {
         "search_bar", "search_bar_container", "wds_search_bar", "search_entry", "search_view",
     )
     private val fields = setOf("search_input", "search_src_text", "search_edit_text", "search_view_edit_text")
+    // Alternate combined prompts may establish an idle list. Never write into these controls.
+    private val idleFields = fields + setOf("my_search_bar", "persistent_search_bar", "wds_search_bar")
     private val headerIds = setOf("search_section_header", "search_result_header", "conversations_row_header")
     private val personSections = setOf("chats", "contacts", "contacts on whatsapp", "contactos", "contactos en whatsapp")
     private val hints = setOf(
@@ -22,6 +24,7 @@ object WhatsAppSearch {
     // These are inert placeholders only. They are never accepted by search() for typing.
     private val idleHints = hints + setOf(
         "ask meta ai or search", "preguntar a meta ai o buscar", "pregúntale a meta ai o busca",
+        "pregunta a meta ai o busca", "pregúntale a meta ai o buscar", "pregunta a meta ai o buscar",
     )
     private val newChatLabels = setOf("new chat", "nuevo chat")
     private val namePattern = Regex("""\p{L}[\p{L}\p{M}]*(?:[ ’'-]\p{L}[\p{L}\p{M}]*)*""")
@@ -81,13 +84,18 @@ object WhatsAppSearch {
     /** A visible chat can be selected beside a dormant search prompt without touching it. */
     fun canSelectVisible(nodes: List<UiNode>): Boolean {
         if (!valid(nodes) || isContactPicker(nodes) || nodes.any {
-                it.res in headerIds || it.res == PICKER_NAME || it.res.startsWith("search_result_") ||
+                // conversations_row_header can be the layout around a chat title. Search
+                // section headings and loading indicators always disqualify the list.
+                it.res in headerIds && (it.res != "conversations_row_header" ||
+                    !nodes.any { title -> title.res == CHAT_NAME && it.contains(title) }) ||
+                    it.res == PICKER_NAME || it.res.startsWith("search_result_") ||
                     it.res.startsWith("search_loading") || it.res == "search_progress" ||
+                    it.res in setOf("search_toolbar", "search_view_toolbar", "conversation_list_shimmer") ||
                     it.res.startsWith("search_") && it.res.endsWith("_filter")
             }) return false
         if (nodes.none { it.editable }) return chatList(nodes) || nodes.any { it.res in rows }
         val input = nodes.singleOrNull { it.editable } ?: return false
-        return chatsScreen(nodes) && input.res in fields && input.enabled && !input.focused &&
+        return chatsScreen(nodes) && input.res in idleFields && input.enabled && !input.focused &&
             input.text.isEmpty() && input.inputValue.isEmpty() &&
             (input.contentDescription.isBlank() || input.contentDescription.trim().lowercase() in idleHints)
     }
@@ -162,19 +170,20 @@ object WhatsAppSearch {
         val old = before.singleOrNull { it.id == id } ?: return false
         if (old.packageName != PACKAGE) return true
         val freshId = when {
-            action is AgentAction.Type && old.res in fields ->
+            action is AgentAction.Type && old.res in idleFields ->
                 if (field(before, action.text) == action) field(after, action.text)?.nodeId else null
             action is AgentAction.Tap && old.res in buttons ->
                 if (button(before) == action) button(after)?.nodeId else null
             action is AgentAction.Tap && old.res == NEW_CHAT ->
                 if (newChatButton(before) == action && sameIdleChats(before, after)) newChatButton(after)?.nodeId else null
             action is AgentAction.Tap && (old.res in rows || old.res == CHAT_NAME || old.res.isEmpty() && old.role == "item") &&
-                (before.any { it.editable && it.res in fields } || after.any { it.editable && it.res in fields }) -> {
+                (before.any { it.editable && it.res in idleFields } || after.any { it.editable && it.res in idleFields }) -> {
                 val query = before.singleOrNull { it.editable }?.inputValue ?: return false
                 if (query.isEmpty()) {
                     if (!sameIdleChats(before, after)) return false
-                    val title = ChatTargets.titleFor(old.id, before) ?: return false
-                    ChatTargets.matchName(title, after)?.nodeId
+                    val title = ChatTargets.visibleTitleFor(old.id, before) ?: return false
+                    after.singleOrNull { it.bounds == old.bounds && it.res == old.res &&
+                        ChatTargets.visibleTitleFor(it.id, after) == title }?.id
                 } else if (result(before, query) == action) result(after, query)?.nodeId else null
             }
             else -> return true

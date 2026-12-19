@@ -95,6 +95,10 @@ class SkyfallAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    private var inspectedNodes = 0
+    private var treeLimited = false
+    private var observedPackage = ""
+
     fun captureScreen(): ScreenSnap {
         val nodes = captureTree()
         manualPackage?.let { return ScreenSnap(emptyList(), ScreenHeader(packageName = it, manual = true)) }
@@ -105,6 +109,9 @@ class SkyfallAccessibilityService : AccessibilityService() {
     fun captureTree(): List<UiNode> {
         releaseLive()
         observedWindow = null
+        inspectedNodes = 0
+        treeLimited = false
+        observedPackage = ""
         manualPackage = null
         protectedWindow = false
         // Discard cached descendants from before the app transition or cancel window.
@@ -128,7 +135,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
             bag.clear()
             throw error
         }
-        val nodes = UiTreeCompactor.compact(raw)
+        inspectedNodes = bag.size
+        observedPackage = pkg
+        // Check for truncation separately from the traversal guard. The retained set keeps
+        // the most useful controls and cannot be treated as an exhaustive list.
+        val nodes = UiTreeCompactor.compact(raw, onTrim = { treeLimited = true })
         val used = nodes.map { it.sourceKey }.toSet()
         bag.keys.filter { it !in used }.forEach { key ->
             runCatching { bag.remove(key)?.recycle() }
@@ -358,6 +369,9 @@ class SkyfallAccessibilityService : AccessibilityService() {
         }
         val chosen = when {
             query.equals("WhatsApp", ignoreCase = true) -> matches.firstOrNull { it.activityInfo.packageName == "com.whatsapp" }
+            query.equals("Calendar", ignoreCase = true) -> matches.firstOrNull {
+                it.activityInfo.packageName == "com.google.android.calendar"
+            } ?: exactLabel ?: contained
             query == "com.google.android.deskclock" -> exactPackage
             else -> exactPackage ?: exactLabel ?: contained
         }
@@ -432,10 +446,14 @@ class SkyfallAccessibilityService : AccessibilityService() {
             protectedWindow = true
             return RawNode(key, "Protected", "", "", false, false, false, visible = false)
         }
-        if (info.childCount > 0 && (depth >= 30 || bag.size >= 800)) protectedWindow = true
+        if (info.childCount > 0 && (depth >= 30 || bag.size >= 800)) {
+            protectedWindow = true
+            treeLimited = true
+        }
         if (depth < 30 && bag.size < 800) {
             for (index in 0 until info.childCount) {
                 if (bag.size >= 800) {
+                    treeLimited = true
                     protectedWindow = true
                     break
                 }
@@ -479,7 +497,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
     }
 
     private fun headerFor(nodes: List<UiNode>): ScreenHeader {
-        val pkg = nodes.firstOrNull { it.packageName.isNotBlank() }?.packageName.orEmpty()
+        val pkg = observedPackage.ifBlank { nodes.firstOrNull { it.packageName.isNotBlank() }?.packageName.orEmpty() }
         val app = appLabel(pkg)
         val screen = nodes.firstOrNull { it.selected && it.label.isNotBlank() }?.label.orEmpty()
         val keyboard = runCatching { windows }.getOrNull().orEmpty()
@@ -490,6 +508,9 @@ class SkyfallAccessibilityService : AccessibilityService() {
             keyboard = keyboard,
             packageName = pkg,
             hint = AppHints.line(pkg, app),
+            inspectedNodes = inspectedNodes,
+            treeLimited = treeLimited,
+            protectedContent = protectedWindow,
         )
     }
 

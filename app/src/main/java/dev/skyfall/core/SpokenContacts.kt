@@ -25,11 +25,22 @@ object SpokenContacts {
     )
 
     /** Match whole leading tokens. Even a contact saved as just a first name can have namesakes. */
-    fun candidates(spoken: String, people: List<Person>): List<Person> {
+    fun candidates(spoken: String, people: List<Person>): List<Person> = candidates(spoken, people, opening = false)
+
+    /** Navigation only. Include both surnames in the ambiguity check, even for an exact match. */
+    fun openingCandidates(spoken: String, people: List<Person>): List<Person> = candidates(spoken, people, opening = true)
+
+    internal fun openingMatch(spoken: String, title: String): Boolean {
+        val request = tokens(spoken) ?: return false
+        val saved = tokens(title) ?: return false
+        return matchesPrefix(request, saved) || matchesOneSurname(request, saved)
+    }
+
+    private fun candidates(spoken: String, people: List<Person>, opening: Boolean): List<Person> {
         val request = tokens(spoken) ?: return emptyList()
         val matches = people.filter { person ->
             val saved = tokens(person.name) ?: return@filter false
-            matchesPrefix(request, saved)
+            matchesPrefix(request, saved) || opening && matchesOneSurname(request, saved)
         }
         if (matches.isEmpty()) return emptyList()
         // Distinct IDs with identical names are distinct choices. A repeated ID (even under a
@@ -40,6 +51,16 @@ object SpokenContacts {
     }
 
     fun validName(name: String): Boolean = tokens(name) != null
+
+    // For a three-part saved name, "Ana Ruiz" can identify "Ana Pérez Ruiz".
+    // Allow an ASR-dropped z on the *first* surname only. The caller previews
+    // any expanded/corrected name and rejects ties before opening a profile.
+    private fun matchesOneSurname(request: List<String>, saved: List<String>): Boolean {
+        if (request.size != 2 || saved.size != 3 || request.any { it.length < 2 }) return false
+        if (!matchesPrefix(request.take(1), saved)) return false
+        val surname = request.last()
+        return surname == saved.last() || surname.length >= 3 && surname.endsWith('n') && saved[1] == surname + "z"
+    }
 
     private fun tokens(value: String): List<String>? {
         if (value.length !in 2..59) return null

@@ -27,6 +27,21 @@ class VisionClientTest {
     private val identity = GeminiAppIdentity("org.example.fixture", "AB".repeat(20))
 
     @Test
+    fun routeIsAnnouncedOnlyWhenAProviderRequestActuallyStarts() {
+        var requests = 0
+        val http = Stub("""{"candidates":[{"content":{"parts":[{"text":"Blue"}]}}]}""")
+        fun ask(key: String, image: ByteArray) = http.client.ask(
+            SkyfallPrefs.PROVIDER_GEMINI, "models/example", "", key, image, question,
+            onRequest = { requests++ },
+        )
+        ask("", jpeg)
+        ask(placeholder, byteArrayOf())
+        assertEquals(0, requests)
+        assertEquals("Blue", ask(placeholder, jpeg).text)
+        assertEquals(1, requests)
+    }
+
+    @Test
     fun geminiUsesHeaderAndSkipsPrivateReasoningParts() {
         val response = """{"candidates":[{"content":{"parts":[{"thought":true,"text":"hidden"},{"text":"Red"}]},"finishReason":"STOP"}]}"""
         val http = Stub(response)

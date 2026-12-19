@@ -29,6 +29,11 @@ import dev.skyfall.access.OverlayPill
 import dev.skyfall.access.SkyfallAccessibilityService
 import dev.skyfall.access.WifiStatus
 import dev.skyfall.agent.SkyfallAgent
+import dev.skyfall.core.AdviceDecision
+import dev.skyfall.core.CommandKind
+import dev.skyfall.core.Engine
+import dev.skyfall.core.RunRecorder
+import dev.skyfall.core.StopCause
 import dev.skyfall.core.AgentAction
 import dev.skyfall.core.CancelWindow
 import dev.skyfall.core.CommandRun
@@ -79,6 +84,7 @@ data class OverlayUi(
     val transcript: String = "",
     val listening: Boolean = false,
     val level: Float = 0f,
+    val route: String? = null,
 )
 
 class SkyfallRuntime(context: Context) {
@@ -102,6 +108,9 @@ class SkyfallRuntime(context: Context) {
     private val _overlay = MutableStateFlow(OverlayUi(visible = false))
     val overlay: StateFlow<OverlayUi> = _overlay
 
+    private val buildNumber by lazy { app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode }
+    private var recorder: RunRecorder? = null
+    val reports = TestReports(app)
     private val _runs = MutableStateFlow<List<CommandRun>>(emptyList())
     val runs: StateFlow<List<CommandRun>> = _runs
 
@@ -158,7 +167,8 @@ class SkyfallRuntime(context: Context) {
             _heard.value = text
             runUtterance(text, fromVoice = true)
         },
-        onStop = { requestStop() },
+        onStop = { stopBecause(StopCause.SPOKEN_CANCEL) },
+        onUnresolved = { stopBecause(StopCause.UNCLEAR_SPEECH) },
         onIdle = {
             forceReleaseMic()
             showIdle()
@@ -195,7 +205,7 @@ class SkyfallRuntime(context: Context) {
         transcriptFinalAt = null
         _heard.value = ""
         voiceCommand = false
-        requestStop()
+        stopBecause(StopCause.SCREEN_LOCKED)
     }
 
     // Permission and recognizer callbacks can arrive before the screen-off broadcast.
@@ -224,7 +234,7 @@ class SkyfallRuntime(context: Context) {
     fun detachService(connected: SkyfallAccessibilityService) {
         if (service !== connected) return
         service = null
-        requestStop()
+        stopBecause(StopCause.DISCONNECTED)
         pillDismissed = false
         _overlay.value = OverlayUi(visible = false)
     }
@@ -244,7 +254,10 @@ class SkyfallRuntime(context: Context) {
         )
     }
 
-    fun requestStop() {
+    fun requestStop() = stopBecause(StopCause.BUTTON)
+
+    private fun stopBecause(cause: StopCause) {
+        recorder?.let { if (it.stopCause == null) it.stopCause = cause }
         stop.set(true)
         if (_busy.value) {
             backend.cancel()
@@ -411,13 +424,19 @@ class SkyfallRuntime(context: Context) {
             _busy.value = true
             stop.set(false)
             val started = SystemClock.elapsedRealtime()
+            val trace = RunRecorder(buildNumber, android.os.Build.VERSION.SDK_INT, fromVoice)
+            recorder = trace
+            showOverlay("Fast path", "", busy = true)
             var result: StepLog? = null
             try {
                 val steps = try {
                     if (service == null) {
                         listOf(failure(text, app.getString(R.string.command_needs_access), Failure.ACCESSIBILITY_OFF))
                     } else {
-                        agent.run(utterance).map(::explainModelStatus)
+                        agent.run(utterance).map(::explainModelStatus).ifEmpty {
+                            if (commandStopped()) listOf(failure(text, "cancelled", Failure.CANCELLED))
+                            else listOf(failure(text, app.getString(R.string.command_interrupted)))
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -427,15 +446,21 @@ class SkyfallRuntime(context: Context) {
                 }
                 val pass = evalId?.let { StandardEval.judge(it, steps) }
                 result = steps.lastOrNull()
-                _runs.value = listOf(
-                    CommandRun(
-                        id = evalId ?: "adhoc",
-                        utterance = text,
-                        steps = steps,
-                        pass = pass,
-                        atEpochMs = System.currentTimeMillis(),
-                    ),
-                ) + _runs.value.take(MAX_RUNS - 1)
+                if (trace.kind == CommandKind.OTHER) {
+                    trace.kind = when (result?.tool) {
+                        "openApp" -> CommandKind.OPEN_APP
+                        "tap" -> CommandKind.TAP
+                        "type" -> CommandKind.TYPE
+                        else -> CommandKind.OTHER
+                    }
+                }
+                val run = CommandRun(
+                    id = evalId ?: "adhoc", utterance = text, steps = steps, pass = pass,
+                    atEpochMs = System.currentTimeMillis(),
+                    trace = trace.finish(SystemClock.elapsedRealtime() - started),
+                )
+                _runs.value = listOf(run) + _runs.value.take(MAX_RUNS - 1)
+                reports.record(run)
             } finally {
                 val cancelled = commandStopped()
                 _busy.value = false
@@ -444,6 +469,7 @@ class SkyfallRuntime(context: Context) {
                 if (result != null && (!cancelled || result.detail == "cancelled" && requireUnlocked())) {
                     showFeedback(result, SystemClock.elapsedRealtime() - started)
                 }
+                recorder = null
             }
         }
     }
@@ -498,7 +524,7 @@ class SkyfallRuntime(context: Context) {
             !step.executed -> step.detail
             else -> ""
         }
-        showOverlay(title, detail.take(320))
+        showOverlay(title, detail.take(320), receipt = true)
         feedback = scope.launch {
             delay(when {
                 cancelled -> 1_800L
@@ -567,8 +593,10 @@ class SkyfallRuntime(context: Context) {
         subtitle: String,
         countdownSec: Int? = null,
         busy: Boolean = false,
+        receipt: Boolean = false,
     ) {
         _overlay.value = OverlayUi(
+            route = if (busy || receipt) recorder?.badge else null,
             visible = service != null && !pillDismissed,
             title = title,
             subtitle = subtitle,
@@ -692,21 +720,30 @@ class SkyfallRuntime(context: Context) {
             DeviceContacts(active) { service !== active || stop.get() }
         }
 
-        override suspend fun findContacts(spoken: String) = contacts()?.candidates(spoken)
+        override suspend fun findContacts(spoken: String) = contacts()?.candidates(spoken).also {
+            recorder?.contacts(spoken, it?.size)
+        }
+
+        override suspend fun findOpenContacts(spoken: String) = contacts()?.openingCandidates(spoken).also {
+            recorder?.contacts(spoken, it?.size)
+        }
 
         override suspend fun currentContact(person: SpokenContacts.Person) =
             !commandStopped() && contacts()?.isCurrent(person) == true
 
         override suspend fun openProfile(person: SpokenContacts.Person) =
-            !commandStopped() && contacts()?.openWhatsApp(person) == true
+            (!commandStopped() && contacts()?.openWhatsApp(person) == true).also { recorder?.profileOpened = it }
 
         override fun wifiAnswer(nodes: List<UiNode>) = WifiStatus.answer(app, nodes)
 
-        override fun captureTree(): List<UiNode> =
-            if (commandStopped()) emptyList() else service?.captureTree().orEmpty()
+        override fun captureTree(): List<UiNode> = captureScreen().nodes
 
-        override fun captureScreen(): ScreenSnap =
-            if (commandStopped()) ScreenSnap(emptyList()) else service?.captureScreen() ?: ScreenSnap(emptyList())
+        override fun captureScreen(): ScreenSnap {
+            val current = if (commandStopped()) null else service?.captureScreen()
+            val snap = current ?: ScreenSnap(emptyList(), dev.skyfall.core.ScreenHeader(windowUnavailable = true))
+            recorder?.observe(snap)
+            return snap
+        }
 
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult {
             val current = service ?: return ExecResult(false, "Turn on the Skyfall accessibility service")
@@ -730,6 +767,8 @@ class SkyfallRuntime(context: Context) {
             val advice = navigationAdvice
             val started = System.nanoTime()
             if (commandStopped()) return VisionAnswer("", 0, "stopped", Failure.CANCELLED)
+            val active = recorder
+            active?.screenshotRequested = true
             val jpeg = try {
                 current.captureJpeg()
             } catch (cancelled: CancellationException) {
@@ -745,7 +784,15 @@ class SkyfallRuntime(context: Context) {
                 return VisionAnswer("", (System.nanoTime() - started) / 1_000_000L,
                     "Skyfall couldn't capture this window. No screenshot was sent.", Failure.SCREENSHOT_UNAVAILABLE)
             }
-            val answer = httpVision.ask(jpeg, question)
+            val answer = httpVision.ask(jpeg, question) {
+                main.post {
+                    if (active != null && recorder === active && !stop.get()) {
+                        active.requestStarted = true
+                        active.engine(if (provider == SkyfallPrefs.PROVIDER_GEMINI) Engine.GEMINI else Engine.CLOUD)
+                        _overlay.value = _overlay.value.copy(route = active.badge)
+                    }
+                }
+            }
             if (commandStopped()) return VisionAnswer("", 0, "stopped", Failure.CANCELLED)
             return answer.copy(totalMs = (System.nanoTime() - started) / 1_000_000L)
         }
@@ -754,21 +801,50 @@ class SkyfallRuntime(context: Context) {
     private inner class Signals : dev.skyfall.core.RunSignals {
         override fun stopped(): Boolean = commandStopped()
 
+        override fun position(index: Int) {
+            recorder?.position = index.takeIf { it in 1..99 }
+        }
+
+        override fun intent(kind: CommandKind) {
+            recorder?.kind = kind
+        }
+
+        override fun localSelection(nodes: Int, candidates: Int) {
+            recorder?.let {
+                it.engine(Engine.LOCAL)
+                it.localNodes = nodes
+                it.candidates = candidates
+            }
+        }
+
+        override fun advice(reason: AdviceDecision) {
+            recorder?.advice = reason
+        }
+
         override suspend fun confirm(action: AgentAction): Boolean {
             val token = cancelTick.get()
             val preview = _overlay.value.subtitle.ifBlank { action.display() }
             val window = CancelWindow(voiceCommand)
             while (true) {
                 if (cancelTick.get() != token || stopped()) return false
-                if (service == null || pillDismissed || !OverlayPill.canCancel()) return false
-                if (voiceCommand && !voice.active) return false
+                if (service == null || pillDismissed || !OverlayPill.canCancel()) {
+                    recorder?.stopCause = StopCause.NO_OVERLAY
+                    return false
+                }
+                if (voiceCommand && !voice.active) {
+                    recorder?.stopCause = StopCause.MIC_UNAVAILABLE
+                    return false
+                }
                 val phase = window.tick(
                     SystemClock.uptimeMillis(),
                     ready = !voiceCommand || voice.interruptReady,
                     pendingSpeech = voiceCommand && voice.interruptPending,
                 )
                 val title = when (phase) {
-                    CancelWindow.Phase.ABORT -> return false
+                    CancelWindow.Phase.ABORT -> {
+                        recorder?.stopCause = StopCause.MIC_TIMEOUT
+                        return false
+                    }
                     CancelWindow.Phase.RUN -> return true
                     CancelWindow.Phase.PREPARING -> app.getString(R.string.pill_preparing)
                     CancelWindow.Phase.RESOLVING ->
@@ -781,6 +857,7 @@ class SkyfallRuntime(context: Context) {
         }
 
         override fun overlay(title: String, subtitle: String, countdownSec: Int?) {
+            if (title == "Fast path") recorder?.engine(Engine.FAST)
             if (!stopped()) showOverlay(title, subtitle, countdownSec, busy = true)
         }
     }

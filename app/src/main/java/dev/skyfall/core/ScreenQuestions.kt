@@ -97,11 +97,15 @@ object ScreenQuestions {
         signals: RunSignals,
     ): StepLog? {
         if (signals.stopped() || !vision.navigationAdvice || !vision.configured || isQuestion(clause)) return null
+        signals.advice(AdviceDecision.INELIGIBLE)
         val request = clause.lowercase().trim().trimEnd('.', '?', '!').replaceFirst(courtesy, "")
         if (!navigation.matches(request) || sensitive.containsMatchIn(command) || sensitive.containsMatchIn(request)) return null
         if (snap.header.keyboard || snap.header.packageName == "dev.skyfall" ||
             snap.nodes.any { it.editable || it.packageName == "dev.skyfall" }
-        ) return null
+        ) {
+            signals.advice(AdviceDecision.INPUT_VISIBLE)
+            return null
+        }
         val controls = snap.nodes.filter { it.clickable && it.label.isNotBlank() }
         val unique = controls.groupingBy { it.label.lowercase() }.eachCount()
         val allowed = controls.filter { node ->
@@ -111,7 +115,11 @@ object ScreenQuestions {
                 !WriteActionSafeguard.requiresConfirm(AgentAction.Tap(node.id), snap.nodes) &&
                 unique[node.label.lowercase()] == 1
         }
-        if (allowed.isEmpty()) return null
+        if (allowed.isEmpty()) {
+            signals.advice(AdviceDecision.NO_VERIFIABLE_CONTROL)
+            return null
+        }
+        signals.advice(AdviceDecision.CAPTURE_REQUESTED)
         val prompt = "Which visible navigation control helps with “$clause”? " +
             "Return only its exact label. Never suggest a change, submission, or purchase. If unsure return NONE."
         signals.overlay("Vision fallback", clause, null)
@@ -179,6 +187,7 @@ object ScreenQuestions {
         signals: RunSignals,
     ): StepLog {
         val started = System.nanoTime()
+        signals.intent(CommandKind.SCREEN_QUESTION)
         var path = Paths.FAST
         fun result(answer: String = "", error: String? = null, elapsed: Long = 0) =
             answerStep(command, stepIndex, path, answer, error, maxOf(elapsed, (System.nanoTime() - started) / 1_000_000L))

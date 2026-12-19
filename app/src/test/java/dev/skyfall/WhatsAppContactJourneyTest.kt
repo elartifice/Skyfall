@@ -18,6 +18,90 @@ class WhatsAppContactJourneyTest {
     private val search = AgentAction.Type(3, saved.name)
     private val write = AgentAction.Type(8, body)
 
+    @Test fun oneOrBothSurnamesOrOnlyTheFirstNameResolveLocallyAndStopAtTheThread() = runBlocking {
+        for (command in listOf(
+            "Open Marc", "Open Marc Sanz", "Abre Marc López", "Open Mark San Lopez", "Open Mark San’s chat",
+            "Open Marc Sanz López on WhatsApp", "Open WhatsApp and open Marc",
+        )) {
+            val phone = Phone(launched = true, visible = listOf(saved.name))
+            val steps = phone.run(command)
+            assertTrue(command, steps.all { it.executed })
+            assertEquals(command, listOf(saved), phone.profiles)
+            assertEquals(command, saved.name, phone.thread)
+            assertEquals(CommandKind.CHAT_NAME, phone.kind)
+            assertTrue(phone.actions.isEmpty() && phone.draft.isEmpty() && phone.query.isEmpty())
+        }
+        val tied = Phone(launched = true, visible = listOf(saved.name), people = listOf(saved, Person(7, "Mark Lopez")))
+        assertEquals(Failure.CONTACT_AMBIGUOUS, tied.run("Open Marc López").single().failure)
+        assertTrue(tied.actions.isEmpty() && tied.profiles.isEmpty())
+    }
+
+    @Test fun secondAndThirdUseOnlyVisibleChatsAndNeverQueryContacts() = runBlocking {
+        for ((command, initial, index) in listOf(
+            Triple("Open the second chat", true, 1),
+            Triple("Open the third chat on WhatsApp", false, 2),
+            Triple("Open WhatsApp and open chat number two", false, 1),
+            Triple("Abre el tercer chat", true, 2),
+        )) {
+            val titles = listOf("Lee", "Hiking group", saved.name)
+            val phone = Phone(launched = initial, inlinePrompt = true, visible = titles)
+            val steps = phone.run(command)
+            assertTrue(command, steps.all { it.executed })
+            assertEquals(titles[index], phone.thread)
+            assertEquals(CommandKind.CHAT_POSITION, phone.kind)
+            assertEquals(index + 1, phone.requestedPosition)
+            assertTrue(phone.lookups.isEmpty() && phone.profiles.isEmpty() && phone.holds.isEmpty())
+            assertEquals((if (initial) emptyList() else listOf(correction)) + AgentAction.Tap(10 + 2 * index), phone.actions)
+            assertTrue(phone.draft.isEmpty() && phone.query.isEmpty())
+            val exported = LogExport.toJson(listOf(CommandRun("id", command, steps, false, 1L)), emptyList(), "CPU")
+            for (name in titles) assertFalse(exported.contains(name))
+        }
+    }
+
+    @Test fun absentOrReorderedPositionNeverTapsAndWrongThreadNeverCountsAsSuccess() = runBlocking {
+        val titles = listOf("Lee", saved.name, "Robin")
+        val missing = Phone(launched = true, visible = titles.take(1))
+        assertFalse(missing.run("Open the third chat").single().executed)
+        assertTrue(missing.actions.isEmpty() && missing.lookups.isEmpty())
+
+        val limited = Phone(launched = true, visible = titles).apply { treeLimited = true }
+        assertFalse(limited.run("Open the second chat").single().executed)
+        assertTrue(limited.actions.isEmpty() && limited.lookups.isEmpty())
+
+        val moved = Phone(launched = true, visible = titles).apply { beforeDispatch = { visible = titles.reversed() } }
+        assertFalse(moved.run("Open the second chat").single().executed)
+        assertTrue(moved.actions.isEmpty() && moved.lookups.isEmpty())
+
+        val wrong = Phone(launched = true, visible = titles).apply { arrivalTitle = "Another person" }
+        assertEquals(Failure.WHATSAPP_THREAD_UNVERIFIED, wrong.run("Open the second chat").single().failure)
+        assertEquals(listOf(AgentAction.Tap(12)), wrong.actions)
+        assertTrue(wrong.draft.isEmpty() && wrong.holds.isEmpty())
+    }
+
+    @Test fun uniqueVisibleSelfLabelCanOpenWithoutAddressBookOrDraftAccess() = runBlocking {
+        for (suffix in listOf(" (You)", " (Tú)")) {
+            val phone = Phone(launched = true, people = null, visible = listOf(saved.name + suffix))
+            assertTrue(phone.run("Open Marc López").single().executed)
+            assertEquals(listOf(AgentAction.Tap(10)), phone.actions)
+            assertTrue(phone.query.isEmpty() && phone.draft.isEmpty() && phone.profiles.isEmpty())
+        }
+    }
+
+    @Test fun existingConversationNeedsTheUserToReturnToChatsWithoutChangingTheDraft() = runBlocking {
+        for (command in listOf(open, "Open the third chat")) {
+            val phone = Phone(launched = true, people = null).apply {
+                thread = "Another person"
+                draft = "Unsent"
+            }
+            val failure = phone.run(command).single()
+            assertEquals(Failure.WHATSAPP_NOT_READY, failure.failure)
+            assertTrue(failure.detail.contains("Go back to WhatsApp Chats"))
+            assertFalse(failure.detail.contains("Another person"))
+            assertEquals("Unsent", phone.draft)
+            assertTrue(phone.actions.isEmpty() && phone.profiles.isEmpty())
+        }
+    }
+
     @Test fun tapByNameUsesContactsAndMalformedLookupsStayLocal() = runBlocking {
         val phone = Phone()
         assertTrue(phone.run("Open WhatsApp and tap $spoken").single().executed)
@@ -235,7 +319,7 @@ class WhatsAppContactJourneyTest {
     private inner class Phone(
         val people: List<Person>? = listOf(saved),
         val profile: Boolean = true,
-        val visible: List<String> = emptyList(),
+        var visible: List<String> = emptyList(),
         val results: List<String> = listOf(saved.name),
         var launched: Boolean = false,
         val profileOnChats: Boolean = false,
@@ -247,6 +331,10 @@ class WhatsAppContactJourneyTest {
         val holds = mutableListOf<AgentAction>()
         val previews = mutableListOf<String>()
         var onConfirm: (AgentAction) -> Boolean = { true }
+        var beforeDispatch: () -> Unit = {}
+        var kind = CommandKind.OTHER
+        var requestedPosition: Int? = null
+        var treeLimited = false
         var current = true
         var arrivalTitle: String? = null
         var thread: String? = null
@@ -266,6 +354,14 @@ class WhatsAppContactJourneyTest {
             lookups += spoken
             return people?.let { SpokenContacts.candidates(spoken, it) }
         }
+
+        override suspend fun findOpenContacts(spoken: String): List<Person>? {
+            lookups += spoken
+            return people?.let { SpokenContacts.openingCandidates(spoken, it) }
+        }
+
+        override fun intent(kind: CommandKind) { this.kind = kind }
+        override fun position(index: Int) { requestedPosition = index }
 
         override suspend fun currentContact(person: Person) = current && person == saved
 
@@ -289,7 +385,7 @@ class WhatsAppContactJourneyTest {
         )
 
         override fun captureScreen() = ScreenSnap(captureTree(),
-            ScreenHeader(packageName = if (launched) "com.whatsapp" else "com.android.launcher3"))
+            ScreenHeader(packageName = if (launched) "com.whatsapp" else "com.android.launcher3", treeLimited = treeLimited))
 
         override fun captureTree(): List<UiNode> {
             if (!launched) return emptyList()
@@ -328,6 +424,7 @@ class WhatsAppContactJourneyTest {
 
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult {
             // Use the same last-moment check as the accessibility service.
+            beforeDispatch()
             val fresh = NodeRebind.align(action, nodes, captureTree()) ?: return ExecResult(false, "changed")
             actions += fresh
             when (fresh) {
@@ -335,6 +432,8 @@ class WhatsAppContactJourneyTest {
                 newChat -> picker = true
                 AgentAction.Tap(2) -> searching = true
                 AgentAction.Tap(10) -> thread = arrivalTitle ?: visible.first()
+                AgentAction.Tap(12) -> thread = arrivalTitle ?: visible[1]
+                AgentAction.Tap(14) -> thread = arrivalTitle ?: visible[2]
                 AgentAction.Tap(20) -> thread = arrivalTitle ?: results.first()
                 search -> query = search.text
                 write -> draft = write.text

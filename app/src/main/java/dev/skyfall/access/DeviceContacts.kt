@@ -27,7 +27,12 @@ class DeviceContacts(
     private val resolver get() = context.contentResolver
 
     /** A null result means the provider was unavailable, distinct from a successful empty search. */
-    suspend fun candidates(spoken: String): List<Person>? = read {
+    suspend fun candidates(spoken: String): List<Person>? = candidates(spoken, opening = false)
+
+    suspend fun openingCandidates(spoken: String): List<Person>? = candidates(spoken, opening = true)
+
+    private suspend fun candidates(spoken: String, opening: Boolean): List<Person>? = read {
+        if (!SpokenContacts.validName(spoken)) return@read emptyList()
         val people = mutableListOf<Person>()
         resolver.query(Contacts.CONTENT_URI, NAME_COLUMNS, NAMED_PHONE, null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
@@ -36,7 +41,7 @@ class DeviceContacts(
                 people += Person(cursor.getLong(0), name)
             }
         } ?: return@read null
-        SpokenContacts.candidates(spoken, people)
+        if (opening) SpokenContacts.openingCandidates(spoken, people) else SpokenContacts.candidates(spoken, people)
     }
 
     /** An aggregate ID is only useful for this choice. Reject renamed, merged or removed rows. */

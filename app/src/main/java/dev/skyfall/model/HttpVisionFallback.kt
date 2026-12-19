@@ -31,7 +31,7 @@ class HttpVisionFallback(private val context: Context, private val prefs: Skyfal
         active.get()?.cancel()
     }
 
-    suspend fun ask(jpeg: ByteArray, question: String): VisionAnswer {
+    suspend fun ask(jpeg: ByteArray, question: String, onRequest: () -> Unit = {}): VisionAnswer {
         val key = prefs.vlmApiKey.trim()
         val provider = prefs.vlmProvider
         val model = prefs.resolvedModel()
@@ -41,7 +41,7 @@ class HttpVisionFallback(private val context: Context, private val prefs: Skyfal
         return try {
             withContext(Dispatchers.IO) {
                 val identity = if (provider == SkyfallPrefs.PROVIDER_GEMINI) GeminiAppIdentity.read(context) else null
-                client.ask(provider, model, base, key, jpeg, question, identity)
+                client.ask(provider, model, base, key, jpeg, question, identity, onRequest)
             }
         } finally {
             active.compareAndSet(client, null)
@@ -88,6 +88,7 @@ internal class VisionClient(
         jpeg: ByteArray,
         question: String,
         identity: GeminiAppIdentity? = null,
+        onRequest: () -> Unit = {},
     ): VisionAnswer {
         val started = System.nanoTime()
         fun elapsed() = (System.nanoTime() - started) / 1_000_000L
@@ -135,6 +136,7 @@ internal class VisionClient(
                         connection.setRequestProperty("X-Android-Cert", identity.cert)
                     }
                 }
+                onRequest()
                 connection.outputStream.use {
                     if (stopped) return cancelled()
                     it.write(payload)

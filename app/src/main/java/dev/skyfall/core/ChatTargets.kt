@@ -13,9 +13,9 @@ object ChatTargets {
     private val after = Regex("""$CHAT (?:with |for |number |con |de |número )?(.+)""")
     private val position = Regex("""#?(\d{1,2})(?:st|nd|rd|th)?""")
     private val positions = listOf(
-        listOf("first", "one", "primer", "primero", "primera"),
-        listOf("second", "two", "segundo", "segunda"),
-        listOf("third", "three", "tercero", "tercer", "tercera"),
+        listOf("first", "one", "primer", "primero", "primera", "uno"),
+        listOf("second", "two", "segundo", "segunda", "dos"),
+        listOf("third", "three", "tercero", "tercer", "tercera", "tres"),
         listOf("fourth", "four", "cuarto", "cuarta"),
         listOf("fifth", "five", "quinto", "quinta"),
         listOf("sixth", "six"), listOf("seventh", "seven"), listOf("eighth", "eight"),
@@ -31,7 +31,57 @@ object ChatTargets {
             """search|ask meta ai or search|new chat|all|unread|favorites|groups|whatsapp)(?:\s*\(?\d+\)?)?""",
     )
 
-    private data class Row(val node: UiNode, val title: String, val selectable: Boolean)
+    private data class Row(val node: UiNode, val title: String, val selectable: Boolean, val chat: Boolean)
+
+    internal fun positionOf(word: String): Int? {
+        val index = positions.indexOfFirst { word in it }
+        if (index >= 0) return index + 1
+        val n = position.matchEntire(word)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        val suffix = when {
+            n % 100 in 11..13 -> "th"
+            n % 10 == 1 -> "st"
+            n % 10 == 2 -> "nd"
+            n % 10 == 3 -> "rd"
+            else -> "th"
+        }
+        return n.takeIf { it > 0 && word.removePrefix("#") in setOf("$n", "$n$suffix") }
+    }
+
+    internal fun visibleCount(nodes: List<UiNode>): Int =
+        if (WhatsAppSearch.canSelectVisible(nodes)) rows(nodes).count { it.chat } else 0
+
+    /** Read-only navigation may open a group by position. Never reuse this path to choose a recipient. */
+    internal fun visiblePosition(index: Int, nodes: List<UiNode>): AgentAction.Tap? {
+        if (!WhatsAppSearch.canSelectVisible(nodes)) return null
+        val rows = rows(nodes)
+        val row = rows.getOrNull(index - 1) ?: return null
+        if (!row.chat || !row.node.enabled || rows.count { it.title.equals(row.title, true) } != 1) return null
+        return AgentAction.Tap(row.node.id)
+    }
+
+    internal fun visibleTitleFor(id: Int, nodes: List<UiNode>): String? =
+        rows(nodes).singleOrNull { it.node.id == id && it.chat }?.title
+
+    private val ownChat = Regex("""(?i)\s+\((?:you|tú|tu)\)$""")
+    private fun displayName(title: String) = title.trim().replace(ownChat, "")
+
+    /** Compare only the title. A row preview can contain the name of a different person. */
+    internal fun visibleMatches(name: String, nodes: List<UiNode>): List<Int> =
+        rows(nodes).filter { it.chat && SpokenContacts.openingMatch(name, displayName(it.title)) }.map { it.node.id }
+
+    internal fun openingRow(name: String, exact: Boolean, nodes: List<UiNode>): AgentAction.Tap? {
+        if (!WhatsAppSearch.canSelectVisible(nodes)) return null
+        val rows = rows(nodes)
+        val row = rows.singleOrNull { it.chat && SpokenContacts.openingMatch(name, displayName(it.title)) } ?: return null
+        if (exact && !displayName(row.title).equals(name, true)) return null
+        return select(row, rows)
+    }
+
+    internal fun opened(title: String, nodes: List<UiNode>): Boolean {
+        if (nodes.any { it.packageName != "com.whatsapp" }) return false
+        val header = nodes.singleOrNull { it.resource == "conversation_contact_name" } ?: return false
+        return displayName(header.label).equals(displayName(title), true) && matchesThread(header.label, nodes)
+    }
 
     fun isChatRequest(clause: String): Boolean = target(clause) != null
 
@@ -41,9 +91,9 @@ object ChatTargets {
 
     fun match(clause: String, nodes: List<UiNode>): AgentAction.Tap? {
         val phrase = target(clause) ?: return null
-        val ordinal = position.matchEntire(phrase)?.groupValues?.get(1)?.toIntOrNull()
-            ?: positions.indexOfFirst { phrase in it }.takeIf { it >= 0 }?.plus(1)
-            ?: return matchName(phrase, nodes)
+        val ordinal = positionOf(phrase)
+            ?: return if (position.matches(phrase)) null else matchName(phrase, nodes)
+        if (WhatsAppOpen.ordinal(clause) != ordinal) return null
         val rows = rows(nodes)
         // Groups still occupy a position. Filtering them out would open the wrong person.
         return select(rows.getOrNull(ordinal - 1), rows)
@@ -89,7 +139,11 @@ object ChatTargets {
             ?: return old.resource !in rowIds && old.resource !in nameIds
         val current = rows(after)
         val rebound = current.singleOrNull { it.node.id == fresh.id } ?: return false
-        return row.selectable && row.title == rebound.title && select(rebound, current) != null &&
+        val idle = WhatsAppSearch.canSelectVisible(before)
+        if (idle && !WhatsAppSearch.canSelectVisible(after)) return false
+        if (row.selectable != rebound.selectable || row.chat != rebound.chat) return false
+        if (!row.selectable && !(row.chat && idle && rebound.node.enabled)) return false
+        return row.title == rebound.title && current.count { it.title.equals(row.title, true) } == 1 &&
             original.map { it.title } == current.map { it.title }
     }
 
@@ -146,12 +200,19 @@ object ChatTargets {
                 val tagged = titles.map { title ->
                     val enclosing = candidates.filter { it.contains(title) }
                     val parents = enclosing.filter { it.resource in rowIds }.ifEmpty { enclosing }
-                    val row = parents.singleOrNull() ?: title.takeIf { it.clickable && parents.isEmpty() }
+                    // Some releases expose both an outer contact row and the nested content as
+                    // clickable. Choose the unique containing row, never an overlapping sibling.
+                    val row = parents.singleOrNull() ?: parents.singleOrNull { outer ->
+                        parents.all { inner -> outer === inner || outer.contains(inner) &&
+                            (outer.bounds != inner.bounds || outer.depth < inner.depth) }
+                    } ?: title.takeIf { it.clickable && parents.isEmpty() }
                         ?: return emptyList()
                     row to title.label.trim()
                 }
                 // A clipped/missing title must not shift the ordinal of later rows.
-                if (candidates.any { row -> row.resource in rowIds && tagged.none { it.first == row } }) return emptyList()
+                val lastTop = tagged.maxOf { it.first.bounds.top }
+                if (candidates.any { row -> row.resource in rowIds && row.bounds.top <= lastTop &&
+                        titles.none { row.contains(it) } }) return emptyList()
                 if (tagged.distinctBy { it.first.id }.size != tagged.size) return emptyList()
                 tagged
             }
@@ -162,13 +223,15 @@ object ChatTargets {
             }.map { it to it.firstLabel() }
             else -> emptyList()
         }
-        return rows.filterNot { (_, title) -> navigation.matches(title) }
+        return rows.filterNot { (_, title) -> titles.isEmpty() && navigation.matches(title) }
             .sortedBy { it.first.bounds.top }
             .map { (node, title) ->
                 val grouped = group.containsMatchIn(title) ||
                     group.containsMatchIn(node.contentDescription.substringBefore(',')) ||
                     nodes.any { it.resource in groupIds && node.contains(it) }
-                Row(node, title, node.enabled && title.isNotBlank() && !grouped)
+                val chat = (titles.isNotEmpty() || node.resource in rowIds) && title.isNotBlank() &&
+                    title.length < 60 && !title.endsWith("…") && !title.endsWith("...")
+                Row(node, title, node.enabled && title.isNotBlank() && !grouped, chat)
             }
     }
 

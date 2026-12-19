@@ -270,7 +270,7 @@ class ScreenQuestionsTest {
         val text = LogExport.toJson(listOf(run), emptyList(), "CPU")
         for (sensitive in listOf(privateText, command, phrase, "Clock")) assertFalse(text.contains(sensitive))
         val root = JsonParser.parseString(text).asJsonObject
-        assertEquals("skyfall-diagnostics-3", root["schema"].asString)
+        assertEquals("skyfall-diagnostics-4", root["schema"].asString)
         val steps = root["commands"].asJsonArray[0].asJsonObject["steps"].asJsonArray.map { it.asJsonObject }
         assertEquals("SCREENSHOT_UNAVAILABLE", steps[0]["reason"].asString)
         assertFalse(steps[0].has("httpStatus") || steps[0].has("provider"))

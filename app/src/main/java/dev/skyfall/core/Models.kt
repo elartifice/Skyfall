@@ -227,6 +227,9 @@ data class ScreenHeader(
     val hint: String = "",
     val manual: Boolean = false,
     val windowUnavailable: Boolean = false,
+    val inspectedNodes: Int = 0,
+    val treeLimited: Boolean = false,
+    val protectedContent: Boolean = false,
 )
 
 data class ScreenSnap(
@@ -256,6 +259,7 @@ data class VisionAnswer(
 interface DevicePort {
     suspend fun react(target: MessageReaction.Target): ExecResult = ExecResult(false, "Reaction unavailable")
     suspend fun findContacts(spoken: String): List<SpokenContacts.Person>? = null
+    suspend fun findOpenContacts(spoken: String): List<SpokenContacts.Person>? = findContacts(spoken)
     suspend fun currentContact(person: SpokenContacts.Person): Boolean = false
     suspend fun openProfile(person: SpokenContacts.Person): Boolean = false
     fun captureTree(): List<UiNode>
@@ -286,6 +290,10 @@ object NoVision : VisionFallback {
 }
 
 interface RunSignals {
+    fun intent(kind: CommandKind) {}
+    fun position(index: Int) {}
+    fun localSelection(nodes: Int, candidates: Int) {}
+    fun advice(reason: AdviceDecision) {}
     fun stopped(): Boolean
     suspend fun confirm(action: AgentAction): Boolean
     fun overlay(title: String, subtitle: String, countdownSec: Int?)

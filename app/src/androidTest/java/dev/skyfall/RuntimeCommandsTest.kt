@@ -32,6 +32,7 @@ class RuntimeCommandsTest {
         assertTrue(typePreview.contains("how are you doing"))
         val countdown = target.runtime.overlay.value
         assertEquals("Countdown", countdown.title)
+        assertEquals("fast", countdown.route)
         assertFalse(countdown.voiceCancel)
         assertFalse(countdown.listening)
         target.onScreen {

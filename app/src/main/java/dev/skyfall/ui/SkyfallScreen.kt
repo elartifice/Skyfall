@@ -61,6 +61,10 @@ fun SkyfallScreen() {
     val status by runtime.modelStatus.collectAsState()
     val transfer by runtime.modelTransfer.collectAsState()
     val runs by runtime.runs.collectAsState()
+    val report by runtime.reports.state.collectAsState()
+    val createReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) runtime.reports.start(uri)
+    }
     val busy by runtime.busy.collectAsState()
     val note by runtime.note.collectAsState()
     val listening by runtime.listening.collectAsState()
@@ -173,6 +177,13 @@ fun SkyfallScreen() {
                 onCheckUpdate = { updater.checkFromButton() },
                 onStartUpdate = { updater.startUpdate() },
                 onExport = { runtime.exportLog() },
+                report = report,
+                onStartReport = {
+                    runtime.stopVoice()
+                    createReport.launch("Skyfall-diagnostics.json")
+                },
+                onStopReport = { runtime.reports.stop() },
+                onRetryReport = { runtime.reports.retry() },
             )
             else -> ChatScreen(
                 chip = modelChip(status, busy),
