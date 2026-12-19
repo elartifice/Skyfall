@@ -8,13 +8,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SpokenContactsTest {
-    private val saved = Person(4_000_000_021L, "Marc Sanz López")
+    private val saved = Person(4_000_000_021L, "Eric Lenz Pérez")
 
     @Test fun resolvesSpeechVariantsButPreservesTheActualContactIdAndLabel() {
-        val people = listOf(Person(1, "Marco Sanz López"), saved, Person(2, "Mark Sand Lopez"))
+        val people = listOf(Person(1, "Erico Lenz Pérez"), saved, Person(2, "Erik Lend Perez"))
         for (spoken in listOf(
-            "Mark San Lopez", "Marc Sanz López", "MARK SANZ LOPEZ", "  Marc   Sanz  ",
-            "Marc Sanz Lo\u0301pez",
+            "Erik Len Perez", "Eric Lenz Pérez", "ERIK LENZ PEREZ", "  Eric   Lenz  ",
+            "Eric Lenz Pe\u0301rez",
         )) {
             assertEquals(spoken, listOf(saved), candidates(spoken, people))
         }
@@ -23,47 +23,47 @@ class SpokenContactsTest {
     }
 
     @Test fun keepsAllNamesakesIncludingExactAndPhoneticSpellingsInEitherOrder() {
-        val people = listOf(Person(1, "Mark"), saved, Person(3, "Marc"), Person(4, "Mark Lee"))
-        for (spoken in listOf("Marc", "Mark")) {
+        val people = listOf(Person(1, "Erik"), saved, Person(3, "Eric"), Person(4, "Erik Lee"))
+        for (spoken in listOf("Eric", "Erik")) {
             assertEquals(people, candidates(spoken, people))
             assertEquals(people.reversed(), candidates(spoken, people.reversed()))
         }
-        assertEquals(listOf(people.last()), candidates("Marc Lee", people))
-        val ties = listOf(saved, saved.copy(id = 5), Person(6, "Mark San Lopez"), Person(7, "Marc Sanz Lopez"))
-        assertEquals(ties, candidates("Mark San Lopez", ties))
+        assertEquals(listOf(people.last()), candidates("Eric Lee", people))
+        val ties = listOf(saved, saved.copy(id = 5), Person(6, "Erik Len Perez"), Person(7, "Eric Lenz Perez"))
+        assertEquals(ties, candidates("Erik Len Perez", ties))
     }
 
     @Test fun eitherSurnameIsANavigationHintAndAllCompetingPeopleRemainVisible() {
-        for (spoken in listOf("Marc", "Marc Sanz", "Marc López", "Mark San", "Mark San Lopez")) {
+        for (spoken in listOf("Eric", "Eric Lenz", "Eric Pérez", "Erik Len", "Erik Len Perez")) {
             assertEquals(spoken, listOf(saved), SpokenContacts.openingCandidates(spoken, listOf(saved)))
         }
-        val both = listOf(saved, Person(7, "Mark Lopez"), Person(9, "Marc Torres López"))
-        assertEquals(both, SpokenContacts.openingCandidates("Marc Lopez", both))
-        assertEquals(listOf(both[1]), candidates("Marc Lopez", both))
-        for (bad in listOf("López", "Mark Sand", "Mark Lopes", "San Lopez", "Marc\nSanz", "Marc then send")) {
+        val both = listOf(saved, Person(7, "Erik Perez"), Person(9, "Eric Torres Pérez"))
+        assertEquals(both, SpokenContacts.openingCandidates("Eric Perez", both))
+        assertEquals(listOf(both[1]), candidates("Eric Perez", both))
+        for (bad in listOf("Pérez", "Erik Lend", "Erik Peres", "Len Perez", "Eric\nLenz", "Eric then send")) {
             assertTrue(bad, SpokenContacts.openingCandidates(bad, listOf(saved)).isEmpty())
         }
-        assertTrue(SpokenContacts.openingCandidates("Mark Lopez", listOf(saved, saved.copy(name = "Ana"))).isEmpty())
+        assertTrue(SpokenContacts.openingCandidates("Erik Perez", listOf(saved, saved.copy(name = "Ana"))).isEmpty())
     }
 
     @Test fun interiorPossessiveSpeechRequiresBothAnchorsAndCanOnlyOpen() {
-        for (spoken in listOf("Mark Sam’s Lopez", "Mark Sam's Lopez", "Marc Sams López", "Mark Sans Lopez")) {
+        for (spoken in listOf("Erik Lem’s Perez", "Erik Lem's Perez", "Eric Lems Pérez", "Erik Lens Perez")) {
             assertEquals(spoken, listOf(saved), SpokenContacts.openingCandidates(spoken, listOf(saved)))
             assertTrue(spoken, SpokenContacts.openingMatch(spoken, saved.name))
             assertTrue(spoken, candidates(spoken, listOf(saved)).isEmpty())
         }
         val other = Person(21, "Erik Franz Müller")
         assertTrue(SpokenContacts.openingMatch("Eric Fran's Muller", other.name))
-        for (spoken in listOf("Mark Sam S Lopez", "Mark Sam's", "Mark Sam's Lopes", "Mike Sam's Lopez",
-            "Mark Sand Lopez", "Marks and Lopez", "Marc Sam’s Lopez Jr", "Mark Sam’s then Lopez")) {
+        for (spoken in listOf("Erik Lem S Perez", "Erik Lem's", "Erik Lem's Peres", "Mike Lem's Perez",
+            "Erik Lend Perez", "Eriks and Perez", "Eric Lem’s Perez Jr", "Erik Lem’s then Perez")) {
             assertTrue(spoken, SpokenContacts.openingCandidates(spoken, listOf(saved)).isEmpty())
             assertTrue(spoken, !SpokenContacts.openingMatch(spoken, saved.name))
         }
     }
 
     @Test fun literalAndCorrectedSurnamesBothCountTowardAmbiguity() {
-        val people = listOf(saved, Person(1, "Mark Sam's Lopez"), Person(2, "Mark Sams Lopez"))
-        for (spoken in listOf("Mark Sam's Lopez", "Mark Sams Lopez")) {
+        val people = listOf(saved, Person(1, "Erik Lem's Perez"), Person(2, "Erik Lems Perez"))
+        for (spoken in listOf("Erik Lem's Perez", "Erik Lems Perez")) {
             assertEquals(people, SpokenContacts.openingCandidates(spoken, people))
             assertEquals(people.reversed(), SpokenContacts.openingCandidates(spoken, people.reversed()))
         }
@@ -82,31 +82,31 @@ class SpokenContactsTest {
 
     @Test fun refusesSubstringsDroppedWordsArbitraryTyposAndUnanchoredPhoneticGuesses() {
         for (spoken in listOf(
-            "M", "Mar", "Mars", "Marks", "Mack", "Marco", "Mara", "Sanz", "Lopez",
-            "Mark Lopez", "Mark San", "Mark Sanz Lop", "Mark San Lopes", "Marc Sanz López Jr",
+            "E", "Eri", "Eris", "Eriks", "Eick", "Erico", "Eria", "Lenz", "Perez",
+            "Erik Perez", "Erik Len", "Erik Lenz Per", "Erik Len Peres", "Eric Lenz Pérez Jr",
         )) {
             assertTrue(spoken, candidates(spoken, listOf(saved)).isEmpty())
         }
-        assertTrue(candidates("San", listOf(Person(1, "Sanz"))).isEmpty())
-        assertTrue(candidates("Mark San Lopez", listOf(Person(1, "Marc Sanz López Díaz"))).isEmpty())
+        assertTrue(candidates("Len", listOf(Person(1, "Lenz"))).isEmpty())
+        assertTrue(candidates("Erik Len Perez", listOf(Person(1, "Eric Lenz Pérez Díaz"))).isEmpty())
     }
 
     @Test fun repeatedOrInvalidIdsDoNotResolveEvenWhenOneLabelMatchesExactly() {
         for (other in listOf(saved, saved.copy(name = "Riley"), saved.copy(name = "Unknown"))) {
-            assertTrue(candidates("Marc", listOf(saved, other)).isEmpty())
+            assertTrue(candidates("Eric", listOf(saved, other)).isEmpty())
         }
         for (bad in listOf(0L, -1L)) {
-            assertTrue(candidates("Marc", listOf(saved.copy(id = bad))).isEmpty())
+            assertTrue(candidates("Eric", listOf(saved.copy(id = bad))).isEmpty())
         }
     }
 
     @Test fun excludesGroupsAndInstructionsEvenWhenAskingOnlyForTheFirstName() {
         for (label in listOf(
-            "Marc & Robin", "Marc + Lee", "Marc and Ava", "Marc o Juan", "Marc Team", "Marc family",
-            "Marc Grupo", "Marc chat", "Marc · preview", "Marc, 12:00", "Marc then send", "Marc\nLee",
-            "Marc\u202eLee", "Marc 2", "Marc...", "Marc 😀", "Marc " + "x".repeat(55),
+            "Eric & Robin", "Eric + Lee", "Eric and Ava", "Eric o Juan", "Eric Team", "Eric family",
+            "Eric Grupo", "Eric chat", "Eric · preview", "Eric, 12:00", "Eric then send", "Eric\nLee",
+            "Eric\u202eLee", "Eric 2", "Eric...", "Eric 😀", "Eric " + "x".repeat(55),
         )) {
-            assertTrue(label, candidates("Marc", listOf(Person(1, label))).isEmpty())
+            assertTrue(label, candidates("Eric", listOf(Person(1, label))).isEmpty())
         }
         for (label in listOf(
             "", "  ", "?", "42", "+1 222 333 4444", "A", "A B", "Me", "Her", "Everyone", "First",

@@ -1,12 +1,28 @@
 # Skyfall
 
-Skyfall is a small Kotlin app for a Pixel 8 Pro. It runs voice commands with a deterministic accessibility fast path, then on-device Andy-Select v2 2B, then an optional vision model.
+Skyfall is a Kotlin app for controlling Android by voice, tested on a Pixel 8 Pro. You can open a WhatsApp chat, dictate a draft or ask what is on screen.
 
-The pass/kill bar is in [SPEC.md](SPEC.md). Try the [six everyday Pixel journeys](docs/critical-user-journeys.md) for messaging, alarms, Maps, Calendar, Wi-Fi and a workout.
+Try the [six everyday Pixel journeys](docs/critical-user-journeys.md) for messaging, alarms, Maps, Calendar, Wi-Fi and a workout. See the [design and acceptance criteria](SPEC.md) for what each check measures.
+
+## Install a test build
+
+Use an ARM64 phone with Android 11 or newer. Download `skyfall.apk` from the [latest signed GitHub release](https://github.com/elartifice/Skyfall/releases/latest). Read the release notes first. Play Protect blocked version 0.1.16 during testing. If Android blocks the installation, keep Play Protect on and report the warning.
+
+Skyfall uses Android accessibility to read screen content and operate controls. Enable it only if you trust the build. Start with a harmless command such as “Open Clock”. You can type commands without microphone access. Voice input, contact lookup, the local model and cloud vision have separate setup steps.
+
+## Privacy and network access
+
+Skyfall handles common actions through Android intents and accessibility controls. When the target is unclear, Andy-Select v2 2B can rank visible controls on the phone. The model is a separate download.
+
+- Android handles speech recognition. If you enable system speech, the speech provider may receive audio.
+- With vision configured, Skyfall can send your question and a screenshot to your chosen provider. A screenshot can include personal information.
+- Contacts are optional. Skyfall checks them locally to resolve names, but searching in another app can share the search text with that app.
+- The optional test report writes diagnostic metadata to a file you choose for up to 24 hours. Cloud files can sync and remain accessible after updates stop. Avoid sharing raw Developer screens, which can include private text.
+- Other apps have their own network behavior. Review the recipient and content before sending.
 
 ## Try it on your phone
 
-For a GitHub installation, **Skyfall → Settings → Check for updates** shows the latest release. Android reviews the APK and asks you to confirm the update. If Android or Play Protect blocks it, keep your current installation and report the warning to the developer. Keep Play Protect enabled.
+Open **Settings → Check for updates** to check for a newer signed release. Android asks you to approve each installation.
 
 | Say this | Expected behavior |
 | --- | --- |
@@ -17,12 +33,12 @@ For a GitHub installation, **Skyfall → Settings → Check for updates** shows 
 | “Switch to world clock” | Selects Clock in Google Clock. |
 | “Open the second chat” | Uses visible WhatsApp chat rows. For a name, say “Open Taylor’s chat”. If several names match, use a full name. |
 | “Type how are you” | Fills the active message field immediately and leaves it unsent. |
-| “Type how are you and send a message” | Types immediately, then waits five seconds before sending. Say “cancel” to keep the draft. A changed draft stops the send. To dictate the words “and send a message” literally in typed commands, quote the entire message. |
+| “Type how are you and send a message” | Types immediately, then starts the Send countdown. Tap **Cancel** or, for a voice command, say “cancel” to keep the draft. A changed draft stops the send. To dictate the words “and send a message” literally in typed commands, quote the entire message. |
 | “Start a new post” then “Say hello world” | Opens the X editor and fills the draft. Publishing requires a separate “Post” instruction. |
 | “Create a new event” | Opens the calendar app’s event form. You review and save it there. |
 | “What’s on my screen?” | Reads visible labels locally when available. |
 
-Keep the phone unlocked and the relevant screen visible. App versions, language and accessibility labels affect which controls Skyfall can identify. Use **Cancel** on the pill or say “stop” to interrupt a command. Tapping **Cancel** during a send countdown leaves an already typed draft in place.
+Keep the phone unlocked and the relevant screen visible. App versions, language and accessibility labels affect which controls Skyfall can identify. Watch the floating pill. **Fast** means built-in rules handled the command, **Local** means Andy-Select ran, and **Gemini** or **Cloud** means a hosted request started.
 
 ## Architecture
 
@@ -30,15 +46,19 @@ Keep the phone unlocked and the relevant screen visible. App versions, language 
 2. Run Andy-Select locally for unresolved navigation, scoring up to 40 relevant controls from a larger screen snapshot. Low confidence or a handoff stops the action. The model cannot supply draft text or authorize a guarded action.
 3. Answer screen questions locally where possible. Optional vision can answer visual questions or suggest a visible control if you separately enable navigation hints.
 
-Opening chats and preparing drafts happen immediately. Recognized outbound actions such as Send, Post, reactions and direct Maps searches give you five seconds to cancel. Local actions such as Delete can take effect immediately when explicitly named. Skyfall checks the active app again before acting and blocks recognized payment actions. These checks rely on labels supplied by the app. Review the countdown and avoid sensitive workflows.
+### When an action runs
 
-`ActionModel` is the seam for the runtime. The fast path and the write safeguard do not know about llama.cpp.
+Opening chats, typing and adjusting a time picker happen immediately. Explicitly named local actions, including Delete, can also run immediately. Skyfall blocks recognized payment actions. These checks rely on labels supplied by the app. Avoid sensitive workflows.
 
-The model is not in the APK. It is [andy-select-v2-2b-Q4_K_M.gguf](https://huggingface.co/corbanyax/andy-select-v2-2b-GGUF) (about 1.3 GB). llama.cpp runs it on the CPU, 4 threads, arm64 with dotprod and i8mm, so a Pixel 8 Pro can load it and a phone without i8mm cannot. Candidates share prompt state and common JSON prefixes within one step. Stop interrupts native scoring. Context is 4096 tokens.
+Recognized outbound actions such as Send, Post, reactions and direct Maps searches give you five seconds to cancel. A voice countdown counts only time when the recognizer is ready, so elapsed time can be longer. Tap **Cancel** for any countdown. For a spoken command you can also say “cancel”. Cancelling Send leaves the draft in place. Check the recipient and text before asking Skyfall to send.
+
+### Local model
+
+The APK excludes the [Andy-Select v2 2B weights](https://huggingface.co/corbanyax/andy-select-v2-2b-GGUF) (about 1.3 GB). The llama.cpp backend runs on four CPU threads with a 4,096-token context. It requires ARM64 dot product and i8mm support. The Pixel 8 Pro supports both.
 
 ## Build
 
-Java 17+ and Android SDK 35, NDK 27.2.12479018, and CMake 3.22.1. The first build clones llama.cpp `b13465` into `third_party/` (gitignored) and cross-compiles the arm64 JNI library. Compose stays on the 2026.06 BOM, which still compiles against SDK 35.
+Use a full Git checkout with its history. Gradle computes the version from the commit count and rejects a single-commit shallow clone. Install Java 17+, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1. The first build clones llama.cpp `b13465` into the ignored `third_party/` directory and cross-compiles the ARM64 JNI library.
 
 ```bash
 export ANDROID_HOME="$HOME/android-sdk"   # or your SDK path
@@ -51,15 +71,15 @@ Debug APK:
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Install on a Pixel 8 Pro
+## Install a debug build on a Pixel 8 Pro
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-A debug APK is signed with the machine that built it, so a later build from another machine will not install over it. Release builds share one key. See [Updates](#updates).
+Use a separate test device for debug builds. Debug APKs use a local signing key and cannot replace a GitHub release in place. See [Updates](#updates).
 
-The first launch is a short setup: turn on accessibility, allow the microphone, and download the model. Skip lands in the chat. Enable the service from **Settings** with **Turn on Skyfall**, then allow **Skyfall** in Accessibility settings. The status pill rests in the lower middle of the screen. Drag it if you want it somewhere else.
+On first launch, follow the accessibility setup or tap **Skip** to open the chat. To enable the service later, go to **Settings → Turn on Skyfall** and allow **Skyfall** in Android’s accessibility settings. Drag the floating pill to move it.
 
 ### Download Andy-Select v2 2B
 
@@ -69,7 +89,7 @@ Download `andy-select-v2-2b-Q4_K_M.gguf` from [`corbanyax/andy-select-v2-2b-GGUF
 
 ```bash
 pip install -U huggingface_hub
-huggingface-cli download corbanyax/andy-select-v2-2b-GGUF \
+hf download corbanyax/andy-select-v2-2b-GGUF \
   andy-select-v2-2b-Q4_K_M.gguf --local-dir .
 ```
 
@@ -96,7 +116,7 @@ adb shell run-as dev.skyfall mkdir -p files/models
 adb shell "cat /data/local/tmp/andy-select-v2-2b-Q4_K_M.gguf | run-as dev.skyfall sh -c 'cat > files/models/andy-select-v2-2b-Q4_K_M.gguf'"
 ```
 
-A file under 1 GB is treated as a truncated download. Reopen Skyfall. The model row should leave "missing" and load on the CPU. The accessibility service keeps the process, and the engine, alive.
+Reopen Skyfall. It checks the file size and SHA-256 before loading the model on the CPU. If the file fails verification, download it again from the linked model repository.
 
 ## Run the five commands
 
@@ -110,17 +130,19 @@ Say them, or type them in the chat, with the phone unlocked:
 | 4 | Go back | fast path, under 2s |
 | 5 | What is on this screen? | visible labels locally, or a vision answer when a key is set and labels are sparse |
 
-Paths are `fast-path`, `andy-select`, and `vlm-fallback`. **Copy JSON** in Settings → Developer copies routes, action categories, timings and outcomes. It excludes commands, prompts, draft text, visible labels and replies.
+Paths are `fast-path`, `andy-select`, and `vlm-fallback`. **Copy diagnostics** in Settings → Developer copies routes, action categories, timings and outcomes. It excludes commands, prompts, draft text, visible labels and replies.
 
-Voice tries Android’s on-device recognizer first. If the local language pack is missing, install it or turn on **Settings → Phone → Allow system speech**. This optional fallback may send audio to the Android speech provider. It is off by default, including on upgrade. The text field works without the microphone.
+On Android 12 and newer, Skyfall tries Android’s on-device recognizer first. It needs a compatible recognizer and a local language pack. On Android 13 and newer you can check the pack in Settings. **Settings → Phone → Allow system speech** enables an optional system recognizer that may send audio to the speech provider. It is off by default. Existing preferences can persist across updates.
+
+Settings → Developer records, for each command, the route, the exact prompt sent to Andy (including the screen list), the confidence and chosen action, and the result. These on-screen details can contain private text. The clipboard export only includes diagnostic metadata. Older exports already written to `benchmark/last-run.json` are left untouched.
 
 ## Vision fallback
 
-Vision needs Android 14 or newer so Skyfall can capture just the active app window. On older versions local label reading remains available. In **Settings → Vision**, choose Gemini or an OpenAI-compatible HTTPS endpoint. A saved key enables requests about the current screen or a referenced visual object, and screen descriptions with too few labels. A request sends the question and a screenshot to your chosen provider. Screenshots may contain private content and provider charges may apply. Changing provider or base URL clears the key and disables hints.
+Vision needs Android 14 or newer so Skyfall can capture just the active app window. On older versions local label reading remains available. In **Settings → Vision**, choose Gemini or an OpenAI-compatible HTTPS endpoint. Skyfall stores the key in app-private preferences and uses it to authenticate requests to the configured provider. A saved key enables requests about the current screen or a referenced visual object, and screen descriptions with too few labels. A request sends the question and a screenshot to your chosen provider. Screenshots may contain private content and provider charges may apply. Changing provider or base URL clears the key and disables hints.
 
-**Cloud navigation hints** is off by default, including after an upgrade. If you enable it and local navigation fails, Skyfall can send the navigation instruction and screenshot for help. Only a suggestion matching a unique eligible visible control can appear. You decide whether to tap it. Leave the key blank for local screen processing.
+The **Cloud navigation hints** option is off by default. If you enable it and local navigation fails, Skyfall can send the navigation instruction and screenshot for help. Only a suggestion matching a unique eligible visible control can appear. You decide whether to tap it. Leave the key blank for local screen processing.
 
-## What this repo checks without a phone
+## Tests
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
@@ -128,14 +150,7 @@ Vision needs Android 14 or newer so Skyfall can capture just the active app wind
 
 Unit tests include synthetic Clock, messaging and X layouts, routing, prompt scoring, speech callbacks, write checks and stubbed vision responses.
 
-For device tests, use a dedicated ARM64 Android 15 Google Play emulator in English with Google Clock, Settings and two disabled sample alarms. The suite temporarily enables Skyfall accessibility, operates a sample alarm, and types into a local test form. Import Andy into the debug app first to include real inference. Check instrumentation status for skipped prerequisites. See [running the journeys](docs/critical-user-journeys.md#run-the-android-checks) for the opt-in Maps search and Wi-Fi answer checks.
-
-```bash
-./gradlew assembleDebug assembleDebugAndroidTest
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w -r dev.skyfall.test/androidx.test.runner.AndroidJUnitRunner
-```
+For device tests use a dedicated ARM64 Android 15 Google Play emulator in English with Google Clock, Settings and two disabled sample alarms. The suite can operate a sample alarm and type into a local test form. Import Andy into the debug app to include real inference. Use the [emulator instructions](docs/critical-user-journeys.md#run-the-android-checks) to verify the target, run the suite and identify skipped checks.
 
 ## Accessibility button and continuous voice
 
@@ -147,11 +162,11 @@ On a Pixel, use **Settings → Accessibility → Skyfall** to enable the shortcu
 
 ## Updates
 
-GitHub Actions runs the unit tests, signs a release APK and checks its package, version and public certificate fingerprint against the existing release identity. A push or **Run workflow** on `main` publishes a GitHub Release. **Run workflow** on a feature branch creates an unpublished draft that stays off the in-app update feed. Existing tags and releases cannot be overwritten by this workflow. The tag is the versionCode. The workflow checks out full history and sets `SKYFALL_VERSION_CODE` from `git rev-list --count HEAD`, so the number is the commit count of the built commit and is the same on a local build of that commit. A build on a feature branch uses the `origin/main` count plus one, which matches the squash-merge commit on main. `SKYFALL_VERSION_NAME` defaults to `0.1.<versionCode>`.
+The in-app updater follows the latest published release. A newer source commit on `main` does not by itself mean a new APK is available.
+
+GitHub Actions runs the unit tests, signs a release APK and checks its package, version and public certificate fingerprint against the existing release identity. A successful release workflow on `main` publishes a GitHub Release. It runs on pushes unless explicitly skipped, and can also be started with **Run workflow**. **Run workflow** on a feature branch creates an unpublished draft that stays off the in-app update feed. Existing tags and releases cannot be overwritten by this workflow. The tag is the versionCode. CI sets `SKYFALL_VERSION_CODE` to the commit count of the checked-out revision. Local Gradle builds without an override use the same count unless the count of `origin/main` is available and differs. In that case the code is the larger of the current commit count and the main count plus one. `SKYFALL_VERSION_NAME` defaults to `0.1.<versionCode>`.
 
 Signing uses three repository secrets. The alias inside the keystore is `skyfall`, and the certificate is `CN=Skyfall Release`. A release build without those secrets fails. Debug keys are not used. Do not commit the keystore or the passwords.
-
-Settings → Developer records, for each command, the route, the exact prompt sent to Andy (including the screen list), the confidence and chosen action, and the result. These on-screen details can contain private text. The clipboard export only includes diagnostic metadata. Older exports already written to `benchmark/last-run.json` are left untouched.
 
 - `SKYFALL_KEYSTORE_BASE64`
 - `SKYFALL_KEYSTORE_PASSWORD`

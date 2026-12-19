@@ -29,11 +29,11 @@ import org.junit.runner.RunWith
 class ContactLookupTest {
     @Test
     fun androidWordBoundariesKeepAccentedNamesTogether() {
-        val saved = listOf(Person(1, "Ana-María O’Neil"), Person(2, "Marc Sanz López"))
+        val saved = listOf(Person(1, "Ana-María O’Neil"), Person(2, "Eric Lenz Pérez"))
         for ((words, expected) in listOf(
             "Find Ana-María O’Neil on WhatsApp" to saved[0],
-            "Abre el chat de WhatsApp con Marc Sanz López" to saved[1],
-            "Open the WhatsApp chat with Mark San Lopez" to saved[1],
+            "Abre el chat de WhatsApp con Eric Lenz Pérez" to saved[1],
+            "Open the WhatsApp chat with Erik Len Perez" to saved[1],
         )) {
             val name = requireNotNull(WhatsAppOpen.recipient(words, false))
             assertTrue(SpokenContacts.candidates(name, saved) == listOf(expected))
@@ -71,24 +71,24 @@ class ContactLookupTest {
             )?.use { !it.moveToFirst() } == true)
         }
         val lookup = DeviceContacts(context)
-        val spoken = "Mark San Lopez"
+        val spoken = "Erik Len Perez"
         runBlocking {
-            assumeTrue("Fixture name is already in use", lookup.openingCandidates("Marc")?.isEmpty() == true)
-            withContact(automation, resolver, "Marc Sanz López", "+12025550181") { first ->
+            assumeTrue("Fixture name is already in use", lookup.openingCandidates("Eric")?.isEmpty() == true)
+            withContact(automation, resolver, "Eric Lenz Pérez", "+12025550181") { first ->
                 assertTrue("Expected a single match with the provider's ID and accented label",
                     lookup.candidates(spoken) == listOf(first))
-                for (request in listOf("Marc", "Mark", "Marc Sanz", "Mark San", "Marc Lopez", "Mark San Lopez")) {
+                for (request in listOf("Eric", "Erik", "Eric Lenz", "Erik Len", "Eric Perez", "Erik Len Perez")) {
                     assertTrue("Expected a single match for $request", lookup.openingCandidates(request) == listOf(first))
                 }
                 assertTrue(lookup.isCurrent(first))
                 assertFalse(lookup.isCurrent(first.copy(name = spoken)))
 
-                withContact(automation, resolver, "Mark San Lopez", "+12025550182") { second ->
+                withContact(automation, resolver, "Erik Len Perez", "+12025550182") { second ->
                     assertTrue("The provider merged the two test records", first.id != second.id)
                     val choices = checkNotNull(lookup.candidates(spoken)) { "Contact lookup unavailable" }
                     assertTrue("Both identities must survive an exact spelling collision",
                         choices.size == 2 && choices.toSet() == setOf(first, second))
-                    assertTrue(lookup.openingCandidates("Marc")?.toSet() == setOf(first, second))
+                    assertTrue(lookup.openingCandidates("Eric")?.toSet() == setOf(first, second))
                     assertTrue(lookup.isCurrent(second))
                     second
                 }.let { removed ->

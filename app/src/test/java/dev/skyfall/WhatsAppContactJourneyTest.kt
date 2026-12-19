@@ -8,8 +8,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WhatsAppContactJourneyTest {
-    private val saved = Person(134, "Marc Sanz López")
-    private val spoken = "Mark San Lopez"
+    private val saved = Person(134, "Eric Lenz Pérez")
+    private val spoken = "Erik Len Perez"
     private val open = "Open $spoken on WhatsApp"
     private val body = "I’ll be there at 5."
     private val message = "Tell $spoken on WhatsApp $body"
@@ -20,9 +20,9 @@ class WhatsAppContactJourneyTest {
 
     @Test fun oneOrBothSurnamesOrOnlyTheFirstNameResolveLocallyAndStopAtTheThread() = runBlocking {
         for (command in listOf(
-            "Open Marc", "Open Marc Sanz", "Abre Marc López", "Open Mark San Lopez", "Open Mark San’s chat",
-            "Open Marc Sanz López on WhatsApp", "Open WhatsApp and open Marc",
-            "Please open Mark Sam's Lopez on WhatsApp",
+            "Open Eric", "Open Eric Lenz", "Abre Eric Pérez", "Open Erik Len Perez", "Open Erik Len’s chat",
+            "Open Eric Lenz Pérez on WhatsApp", "Open WhatsApp and open Eric",
+            "Please open Erik Lem's Perez on WhatsApp",
         )) {
             val phone = Phone(launched = true, visible = listOf(saved.name))
             val steps = phone.run(command)
@@ -32,8 +32,8 @@ class WhatsAppContactJourneyTest {
             assertEquals(CommandKind.CHAT_NAME, phone.kind)
             assertTrue(phone.actions.isEmpty() && phone.draft.isEmpty() && phone.query.isEmpty())
         }
-        val tied = Phone(launched = true, visible = listOf(saved.name), people = listOf(saved, Person(7, "Mark Lopez")))
-        assertEquals(Failure.CONTACT_AMBIGUOUS, tied.run("Open Marc López").single().failure)
+        val tied = Phone(launched = true, visible = listOf(saved.name), people = listOf(saved, Person(7, "Erik Perez")))
+        assertEquals(Failure.CONTACT_AMBIGUOUS, tied.run("Open Eric Pérez").single().failure)
         assertTrue(tied.actions.isEmpty() && tied.profiles.isEmpty())
     }
 
@@ -82,7 +82,7 @@ class WhatsAppContactJourneyTest {
     @Test fun uniqueVisibleSelfLabelCanOpenWithoutAddressBookOrDraftAccess() = runBlocking {
         for (suffix in listOf(" (You)", " (Tú)")) {
             val phone = Phone(launched = true, people = null, visible = listOf(saved.name + suffix))
-            assertTrue(phone.run("Open Marc López").single().executed)
+            assertTrue(phone.run("Open Eric Pérez").single().executed)
             assertEquals(listOf(AgentAction.Tap(10)), phone.actions)
             assertTrue(phone.query.isEmpty() && phone.draft.isEmpty() && phone.profiles.isEmpty())
         }
@@ -107,8 +107,8 @@ class WhatsAppContactJourneyTest {
         val phone = Phone()
         assertTrue(phone.run("Open WhatsApp and tap $spoken").single().executed)
         assertEquals(listOf(saved), phone.profiles)
-        for (command in listOf("Find Marc and Ana on WhatsApp", "Search for Marc or Ana in WhatsApp",
-            "Open WhatsApp and search for Mark and Ana", "Open WhatsApp Mark 123")) {
+        for (command in listOf("Find Eric and Ana on WhatsApp", "Search for Eric or Ana in WhatsApp",
+            "Open WhatsApp and search for Erik and Ana", "Open WhatsApp Erik 123")) {
             val invalid = Phone()
             assertFalse(invalid.run(command).last().executed)
             assertTrue(invalid.actions.isEmpty() && invalid.lookups.isEmpty() && invalid.profiles.isEmpty())
@@ -122,13 +122,13 @@ class WhatsAppContactJourneyTest {
         val invalid = Phone(launched = true)
         val steps = listOf(
             denied.run(open).single(), missing.run(open).single(), ambiguous.run(open).single(),
-            invalid.run("Search for Marc or Ana").single(),
+            invalid.run("Search for Eric or Ana").single(),
         )
         assertEquals(listOf(Failure.CONTACTS_UNAVAILABLE, Failure.CONTACT_NOT_FOUND,
             Failure.CONTACT_AMBIGUOUS, Failure.CONTACT_REQUEST), steps.map { it.failure })
         val exported = LogExport.toJson(listOf(CommandRun("id", open, steps, false, 1L)), emptyList(), "CPU")
         for (step in steps) assertTrue(exported.contains(requireNotNull(step.failure).name))
-        for (privateText in listOf("Marc", "Mark", "Ana", "Lopez", "López")) assertFalse(exported.contains(privateText))
+        for (privateText in listOf("Eric", "Erik", "Ana", "Perez", "Pérez")) assertFalse(exported.contains(privateText))
     }
 
     @Test fun opensARevalidatedProfileFromHomeWithoutACountdown() = runBlocking {
@@ -238,7 +238,7 @@ class WhatsAppContactJourneyTest {
     @Test fun aTypoOrUnavailableContactsNeverTypesAnUnresolvedNameIntoSearch() = runBlocking {
         for (people in listOf(null, emptyList(), listOf(saved))) {
             val phone = Phone(people = people, visible = listOf(saved.name), launched = true)
-            assertFalse(phone.run("Open Mark Sand Lopez on WhatsApp").last().executed)
+            assertFalse(phone.run("Open Erik Lend Perez on WhatsApp").last().executed)
             assertTrue(phone.actions.isEmpty() && phone.profiles.isEmpty() && phone.holds.isEmpty())
         }
         val visibleOnly = Phone(people = null, visible = listOf(saved.name), launched = true)
