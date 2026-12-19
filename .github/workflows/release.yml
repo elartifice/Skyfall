@@ -11,11 +11,6 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      SKYFALL_KEYSTORE_BASE64: ${{ secrets.SKYFALL_KEYSTORE_BASE64 }}
-      SKYFALL_KEYSTORE_PASSWORD: ${{ secrets.SKYFALL_KEYSTORE_PASSWORD }}
-      SKYFALL_KEY_PASSWORD: ${{ secrets.SKYFALL_KEY_PASSWORD }}
-
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,13 +28,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-
-      - name: Require release signing secrets
-        run: |
-          set -eu
-          test -n "$SKYFALL_KEYSTORE_BASE64" || { echo "Missing GitHub secret SKYFALL_KEYSTORE_BASE64"; exit 1; }
-          test -n "$SKYFALL_KEYSTORE_PASSWORD" || { echo "Missing GitHub secret SKYFALL_KEYSTORE_PASSWORD"; exit 1; }
-          test -n "$SKYFALL_KEY_PASSWORD" || { echo "Missing GitHub secret SKYFALL_KEY_PASSWORD"; exit 1; }
 
       - name: Install Android SDK
         run: |
@@ -84,21 +72,30 @@ jobs:
         run: ./gradlew testDebugUnitTest
 
       - name: Release APK
-        run: ./gradlew assembleRelease
+        env:
+          SKYFALL_KEYSTORE_BASE64: ${{ secrets.SKYFALL_KEYSTORE_BASE64 }}
+          SKYFALL_KEYSTORE_PASSWORD: ${{ secrets.SKYFALL_KEYSTORE_PASSWORD }}
+          SKYFALL_KEY_PASSWORD: ${{ secrets.SKYFALL_KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$SKYFALL_KEYSTORE_BASE64"
+          test -n "$SKYFALL_KEYSTORE_PASSWORD"
+          test -n "$SKYFALL_KEY_PASSWORD"
+          ./gradlew assembleRelease
 
-      - name: Reject a debug signature
+      - name: Check compatibility with existing Skyfall installations
         run: |
           set -eu
           APK=app/build/outputs/apk/release/app-release.apk
-          test -f "$APK"
-          CERTS=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
-          "$CERTS" verify --print-certs "$APK" | tee /tmp/apk-certs.txt
-          if grep -q "Android Debug" /tmp/apk-certs.txt; then
-            echo "Refusing to publish a debug-signed APK."
-            exit 1
-          fi
+          TOOLS="$ANDROID_HOME/build-tools/36.1.0"
+          "$TOOLS/apksigner" verify --print-certs "$APK" > "$RUNNER_TEMP/apk-certs.txt"
+          SIGNER=$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-certs.txt")
+          # Public certificate fingerprint of the installed 0.1.9 release.
+          test "$SIGNER" = a2aa2f2acf5bb1d617e0490f50bc7ffe56ca1b63f3f27f014b9b9c3732a225ea
+          "$TOOLS/aapt" dump badging "$APK" > "$RUNNER_TEMP/apk-info.txt"
+          grep -Fq "package: name='dev.skyfall' versionCode='$SKYFALL_VERSION_CODE' versionName='$SKYFALL_VERSION_NAME'" "$RUNNER_TEMP/apk-info.txt"
 
-      - name: Publish GitHub Release
+      - name: Stage or publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -114,11 +111,16 @@ jobs:
             "" \
             "Install from the Update button in the app. The Andy-Select file under Android/data/dev.skyfall/files/models is not in this APK and is left in place." \
             > "$NOTES"
-          if gh release view "$SKYFALL_VERSION_CODE" >/dev/null 2>&1; then
-            gh release upload "$SKYFALL_VERSION_CODE" skyfall.apk --clobber
-          else
-            gh release create "$SKYFALL_VERSION_CODE" skyfall.apk \
-              --title "Skyfall ${SKYFALL_VERSION_NAME}" \
-              --notes-file "$NOTES" \
-              --target "$GITHUB_SHA"
+          # Preserve any existing (including draft) release and the exact bytes it contains.
+          if gh release view "$SKYFALL_VERSION_CODE" >/dev/null 2>&1 || git show-ref --verify --quiet "refs/tags/$SKYFALL_VERSION_CODE"; then
+            echo "Tag or release already exists. Refusing to replace its APK."
+            exit 1
           fi
+          flags=()
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            flags+=(--draft)
+          fi
+          gh release create "$SKYFALL_VERSION_CODE" skyfall.apk "${flags[@]}" \
+            --title "Skyfall ${SKYFALL_VERSION_NAME}" \
+            --notes-file "$NOTES" \
+            --target "$GITHUB_SHA"

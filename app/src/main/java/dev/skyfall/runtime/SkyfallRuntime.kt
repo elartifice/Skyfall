@@ -3,12 +3,14 @@ package dev.skyfall.runtime
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
@@ -73,6 +75,8 @@ data class OverlayUi(
 
 class SkyfallRuntime(context: Context) {
     private val app = context.applicationContext
+    private val power = app.getSystemService(PowerManager::class.java)
+    private val keyguard = app.getSystemService(KeyguardManager::class.java)
     val prefs = SkyfallPrefs(app)
     val backend = AndyBackend(app)
     val modelStatus: StateFlow<ModelStatus> = backend.status
@@ -168,6 +172,33 @@ class SkyfallRuntime(context: Context) {
         maxModelSteps = RoutingConfig.MAX_MODEL_STEPS,
     )
 
+    init {
+        // SkyfallApp owns one runtime for the process. A quick unlock must never resume a session.
+        ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF) stopForLock()
+            }
+        }, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private fun stopForLock() {
+        collapseTranscript?.cancel()
+        transcript = ""
+        transcriptFinalAt = null
+        _heard.value = ""
+        voiceCommand = false
+        requestStop()
+    }
+
+    // Permission and recognizer callbacks can arrive before the screen-off broadcast.
+    private fun requireUnlocked(): Boolean {
+        if (power.isInteractive && !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked) return true
+        stopForLock()
+        return false
+    }
+
+    private fun commandStopped() = stop.get() || !requireUnlocked()
+
     fun start() {
         scope.launch(Dispatchers.IO) { backend.warm() }
         downloader.resume()
@@ -255,7 +286,7 @@ class SkyfallRuntime(context: Context) {
     }
 
     fun startDictation() {
-        if (_busy.value) return
+        if (!requireUnlocked() || _busy.value) return
         clearFeedback()
         if (voice.active || pendingCommand || pendingDictation) {
             requestStop()
@@ -271,7 +302,7 @@ class SkyfallRuntime(context: Context) {
 
     /** Accessibility button, shortcut, or a tap on the status pill. */
     fun startCommandVoice() {
-        if (_busy.value || voice.active || pendingCommand || pendingDictation) return
+        if (!requireUnlocked() || _busy.value || voice.active || pendingCommand || pendingDictation) return
         clearFeedback()
         if (!micGranted()) {
             pendingCommand = true
@@ -286,7 +317,7 @@ class SkyfallRuntime(context: Context) {
 
     fun onActivityResume(activity: Activity) {
         resumed = true
-        if (!pendingCommand || !micGranted()) return
+        if (!pendingCommand || !requireUnlocked() || !micGranted()) return
         armActivity = activity
         if (micHeld) {
             finishArm()
@@ -298,6 +329,7 @@ class SkyfallRuntime(context: Context) {
     fun onTrampolineResume(activity: Activity) {
         trampoline = activity
         resumed = true
+        if (!requireUnlocked()) return
         if (!pendingCommand) {
             finishTrampoline()
             return
@@ -319,6 +351,7 @@ class SkyfallRuntime(context: Context) {
     fun onMicServiceReady() {
         micHeld = true
         micRequested = false
+        if (!requireUnlocked()) return
         finishTrampoline()
         when {
             pendingCommand -> finishArm()
@@ -346,6 +379,7 @@ class SkyfallRuntime(context: Context) {
     }
 
     fun onMicResult(granted: Boolean, activity: Activity?) {
+        if (!requireUnlocked()) return
         if (!granted) {
             pendingCommand = false
             pendingReturn = false
@@ -356,12 +390,14 @@ class SkyfallRuntime(context: Context) {
     }
 
     fun runUtterance(utterance: String, evalId: String? = null, fromVoice: Boolean = false) {
+        val token = cancelTick.get()
         val text = utterance.trim()
         if (text.isEmpty() || _busy.value) {
             if (fromVoice) finishVoiceCommand()
             return
         }
         scope.launch {
+            if (token != cancelTick.get() || !requireUnlocked()) return@launch
             clearFeedback()
             if (!fromVoice && (voice.active || pendingCommand || pendingDictation)) requestStop()
             _busy.value = true
@@ -393,9 +429,11 @@ class SkyfallRuntime(context: Context) {
                     ),
                 ) + _runs.value.take(MAX_RUNS - 1)
             } finally {
+                val cancelled = commandStopped()
                 _busy.value = false
                 if (fromVoice) finishVoiceCommand() else showIdle()
-                if (!stop.getAndSet(false) && result != null) {
+                stop.set(false)
+                if (!cancelled && result != null) {
                     showFeedback(result, SystemClock.elapsedRealtime() - started)
                 }
             }
@@ -461,6 +499,8 @@ class SkyfallRuntime(context: Context) {
     }
 
     private fun onRecognizer(active: Boolean, text: String) {
+        // The empty idle callback also runs inside voice.stop().
+        if ((active || text.isNotEmpty()) && !requireUnlocked()) return
         _listening.value = active
         if (!active) _level.value = 0f
         val now = System.currentTimeMillis()
@@ -625,13 +665,15 @@ class SkyfallRuntime(context: Context) {
     )
 
     private inner class DeviceBridge : DevicePort {
-        override fun captureTree(): List<UiNode> = service?.captureTree().orEmpty()
+        override fun captureTree(): List<UiNode> =
+            if (commandStopped()) emptyList() else service?.captureTree().orEmpty()
 
-        override fun captureScreen(): ScreenSnap = service?.captureScreen() ?: ScreenSnap(emptyList())
+        override fun captureScreen(): ScreenSnap =
+            if (commandStopped()) ScreenSnap(emptyList()) else service?.captureScreen() ?: ScreenSnap(emptyList())
 
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult {
             val current = service ?: return ExecResult(false, "Turn on the Skyfall accessibility service")
-            if (stop.get()) return ExecResult(false, "stopped")
+            if (commandStopped()) return ExecResult(false, "stopped")
             return current.perform(action, nodes)
         }
     }
@@ -648,7 +690,7 @@ class SkyfallRuntime(context: Context) {
             val base = prefs.vlmBaseUrl
             val advice = navigationAdvice
             val started = System.nanoTime()
-            if (stop.get()) return VisionAnswer("", 0, "stopped")
+            if (commandStopped()) return VisionAnswer("", 0, "stopped")
             val jpeg = try {
                 current.captureJpeg()
             } catch (cancelled: CancellationException) {
@@ -656,32 +698,29 @@ class SkyfallRuntime(context: Context) {
             } catch (_: RuntimeException) {
                 null
             }
-            if (stop.get() || current !== service || provider != prefs.vlmProvider ||
+            if (commandStopped() || current !== service || provider != prefs.vlmProvider ||
                 base != prefs.vlmBaseUrl || advice != navigationAdvice
             ) return VisionAnswer("", 0, "stopped")
             if (jpeg == null || jpeg.isEmpty()) {
                 return VisionAnswer("", (System.nanoTime() - started) / 1_000_000L, "screenshot unavailable")
             }
             val answer = httpVision.ask(jpeg, question)
-            if (stop.get()) return VisionAnswer("", 0, "stopped")
+            if (commandStopped()) return VisionAnswer("", 0, "stopped")
             return answer.copy(totalMs = (System.nanoTime() - started) / 1_000_000L)
         }
     }
 
     private inner class Signals : dev.skyfall.core.RunSignals {
-        override fun stopped(): Boolean = stop.get()
+        override fun stopped(): Boolean = commandStopped()
 
         override suspend fun confirm(action: AgentAction): Boolean {
             val token = cancelTick.get()
-            val keyguard = app.getSystemService(KeyguardManager::class.java)
-            val power = app.getSystemService(PowerManager::class.java)
             val preview = _overlay.value.subtitle.ifBlank { action.display() }
             // Time in deep sleep is never part of the user's cancellation window.
             val deadline = SystemClock.uptimeMillis() + dev.skyfall.core.WriteActionSafeguard.HOLD_MS
             while (true) {
-                if (cancelTick.get() != token || stop.get()) return false
+                if (cancelTick.get() != token || stopped()) return false
                 if (service == null || pillDismissed || !OverlayPill.canCancel()) return false
-                if (!power.isInteractive || keyguard.isKeyguardLocked) return false
                 if (voiceCommand && !voice.active) return false
                 val left = deadline - SystemClock.uptimeMillis()
                 if (left <= 0) return true
@@ -696,7 +735,7 @@ class SkyfallRuntime(context: Context) {
         }
 
         override fun overlay(title: String, subtitle: String, countdownSec: Int?) {
-            showOverlay(title, subtitle, countdownSec, busy = true)
+            if (!stopped()) showOverlay(title, subtitle, countdownSec, busy = true)
         }
     }
 

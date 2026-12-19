@@ -116,7 +116,7 @@ Voice tries Android’s on-device recognizer first. If the local language pack i
 
 ## Vision fallback
 
-In **Settings → Vision**, choose Gemini or an OpenAI-compatible HTTPS endpoint. A saved key enables requests about the current screen or a referenced visual object, and screen descriptions with too few labels. A request sends the question and a screenshot to your chosen provider. Screenshots may contain private content and provider charges may apply. Changing provider or base URL clears the key and disables hints.
+Vision needs Android 14 or newer so Skyfall can capture just the active app window. On older versions local label reading remains available. In **Settings → Vision**, choose Gemini or an OpenAI-compatible HTTPS endpoint. A saved key enables requests about the current screen or a referenced visual object, and screen descriptions with too few labels. A request sends the question and a screenshot to your chosen provider. Screenshots may contain private content and provider charges may apply. Changing provider or base URL clears the key and disables hints.
 
 **Cloud navigation hints** is off by default, including after an upgrade. If you enable it and local navigation fails, Skyfall can send the navigation instruction and screenshot for help. Only a suggestion matching a unique eligible visible control can appear. You decide whether to tap it. Leave the key blank for local screen processing.
 
@@ -147,7 +147,7 @@ On a Pixel, use **Settings → Accessibility → Skyfall** to enable the shortcu
 
 ## Updates
 
-GitHub Actions (push to `main`, or **Run workflow**) runs the unit tests, signs a release APK, and publishes a GitHub Release. The tag is the versionCode. The workflow checks out full history and sets `SKYFALL_VERSION_CODE` from `git rev-list --count HEAD`, so the number is the commit count of the built commit and is the same on a local build of that commit. A build on a feature branch uses the `origin/main` count plus one, which matches the squash-merge commit on main. `SKYFALL_VERSION_NAME` defaults to `0.1.<versionCode>`.
+GitHub Actions runs the unit tests, signs a release APK and checks its package, version and public certificate fingerprint against the existing release identity. A push or **Run workflow** on `main` publishes a GitHub Release. **Run workflow** on a feature branch creates an unpublished draft that stays off the in-app update feed. Existing tags and releases cannot be overwritten by this workflow. The tag is the versionCode. The workflow checks out full history and sets `SKYFALL_VERSION_CODE` from `git rev-list --count HEAD`, so the number is the commit count of the built commit and is the same on a local build of that commit. A build on a feature branch uses the `origin/main` count plus one, which matches the squash-merge commit on main. `SKYFALL_VERSION_NAME` defaults to `0.1.<versionCode>`.
 
 Signing uses three repository secrets. The alias inside the keystore is `skyfall`, and the certificate is `CN=Skyfall Release`. A release build without those secrets fails. Debug keys are not used. Do not commit the keystore or the passwords.
 

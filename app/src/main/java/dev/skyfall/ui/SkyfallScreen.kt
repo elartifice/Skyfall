@@ -71,6 +71,8 @@ fun SkyfallScreen() {
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            // A permission result after leaving the screen must not restart dictation.
+            if (event == Lifecycle.Event.ON_STOP) dictateAfterGrant = false
             if (event == Lifecycle.Event.ON_RESUME) {
                 accessOn = runtime.accessibilityEnabled()
                 micOn = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

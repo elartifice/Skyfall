@@ -9,7 +9,6 @@ import android.graphics.Path
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.skyfall.SkyfallApp
@@ -170,6 +169,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
     }
 
     suspend fun captureJpeg(): ByteArray? = suspendCancellableCoroutine { continuation ->
+        // Earlier Android releases can only capture the entire display, including unrelated apps.
+        if (Build.VERSION.SDK_INT < 34) {
+            continuation.resume(null)
+            return@suspendCancellableCoroutine
+        }
         val root = pickRoot()
         val target = root?.windowId
         val own = root?.packageName?.toString() == packageName
@@ -180,6 +184,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
         }
         val callback = object : TakeScreenshotCallback {
             override fun onSuccess(screenshot: ScreenshotResult) {
+                if (!continuation.isActive || pickRoot()?.windowId != target || protectedWindow) {
+                    screenshot.hardwareBuffer.close()
+                    if (continuation.isActive) continuation.resume(null)
+                    return
+                }
                 val bytes = runCatching { encode(screenshot) }.getOrNull()
                 if (continuation.isActive) continuation.resume(bytes)
             }
@@ -188,8 +197,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
                 if (continuation.isActive) continuation.resume(null)
             }
         }
-        if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(target, mainExecutor, callback)
-        else takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, callback)
+        takeScreenshotOfWindow(target, mainExecutor, callback)
     }
 
     private fun tap(action: AgentAction.Tap, nodes: List<UiNode>): ExecResult {
@@ -354,7 +362,13 @@ class SkyfallAccessibilityService : AccessibilityService() {
      */
     private fun pickRoot(): AccessibilityNodeInfo? {
         val waitingFor = awaitedPkg()
-        val applications = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val visible = windows
+        if (visible.any { it.type == AccessibilityWindowInfo.TYPE_SYSTEM && it.isFocused }) {
+            manualPackage = "com.android.systemui"
+            protectedWindow = true
+            return null
+        }
+        val applications = visible.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
         val foreground = applications.maxWithOrNull(
             compareBy<AccessibilityWindowInfo>({ it.isFocused }, { it.isActive }, { it.layer }),
         )
