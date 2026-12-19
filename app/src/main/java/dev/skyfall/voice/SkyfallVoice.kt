@@ -39,6 +39,7 @@ class SkyfallVoice(
     private var onDevice = false
     private var fellBack = false
     private var failures = 0
+    private var localRetries = 0
     private var lastLevelMs = 0L
     private val restart = Runnable { listen() }
     private val quietTimeout = Runnable {
@@ -46,7 +47,7 @@ class SkyfallVoice(
     }
     private val noResponse = Runnable {
         // Only a missing response to startup, never ordinary silence.
-        if (mode != Mode.IDLE && onDevice && !fellBack) fallBack()
+        if (mode != Mode.IDLE && onDevice && !fellBack) recoverLocal(SpeechErrors.SERVER_DISCONNECTED)
     }
 
     val active: Boolean get() = mode != Mode.IDLE
@@ -61,14 +62,17 @@ class SkyfallVoice(
         if (mode != Mode.INTERRUPT) return
         mode = Mode.COMMAND
         failures = 0
+        localRetries = 0
         resetSilenceBudget()
         onListening(true, "")
-        restartAfter(RESTART_MS)
+        // Let Android release the interrupt recognizer before binding a new command session.
+        restartAfter(if (recognizer != null) REBIND_MS else RESTART_MS)
     }
 
     private fun begin(next: Mode) {
         if (active) return
         fellBack = false
+        localRetries = 0
         failures = 0
         lastLevelMs = 0L
         mode = next
@@ -121,7 +125,7 @@ class SkyfallVoice(
         } catch (_: SecurityException) {
             handleError(SpeechErrors.INSUFFICIENT_PERMISSIONS)
         } catch (_: RuntimeException) {
-            if (onDevice && !fellBack && mode != Mode.INTERRUPT) fallBack()
+            if (onDevice && !fellBack && mode != Mode.INTERRUPT) recoverLocal(SpeechErrors.CLIENT)
             else handleError(SpeechErrors.CLIENT)
         }
     }
@@ -211,7 +215,7 @@ class SkyfallVoice(
             return
         }
         if (mode != Mode.INTERRUPT && onDevice && !fellBack && SpeechErrors.retryWithDefault(error)) {
-            fallBack()
+            recoverLocal(error)
             return
         }
         if (mode == Mode.DICTATION) {
@@ -238,6 +242,21 @@ class SkyfallVoice(
                 restartAfter(VoiceLoop.retryDelayMs(failures))
             }
         }
+    }
+
+    private fun recoverLocal(error: Int) {
+        // A provider can disconnect while switching apps. Retry it once, without
+        // replaying an utterance or extending the command's silence deadline.
+        if (VoiceLoop.retryLocal(error, localRetries)) {
+            localRetries++
+            restartAfter(REBIND_MS)
+            return
+        }
+        if (!allowSystemSpeech() && localRetries > 0 && VoiceLoop.retryLocal(error, 0)) {
+            goIdle(SpeechErrors.plain(error))
+            return
+        }
+        fallBack()
     }
 
     private fun fallBack() {
@@ -288,5 +307,6 @@ class SkyfallVoice(
         const val LEVEL_MS = 50L
         const val START_TIMEOUT_MS = 5_000L
         const val RESTART_MS = 180L
+        const val REBIND_MS = 375L
     }
 }

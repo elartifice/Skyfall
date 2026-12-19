@@ -9,6 +9,7 @@ class MapsSearchTest {
         for ((words, place) in listOf(
             "Find the Eiffel Tower in Paris on Maps" to "the Eiffel Tower in Paris",
             "Search for Café Central, Vienna in Google Maps." to "Café Central, Vienna",
+            "Find the Eiffel Tower on Google Map" to "the Eiffel Tower",
             "Please look up St. Paul in Maps" to "St. Paul",
             "FIND Musée du Louvre on Maps" to "Musée du Louvre",
         )) {

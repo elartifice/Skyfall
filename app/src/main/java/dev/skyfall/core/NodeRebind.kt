@@ -33,6 +33,7 @@ object NodeRebind {
         val node = matches.singleOrNull()
             ?: matches.singleOrNull { !old.bounds.isEmpty && it.bounds == old.bounds }
             ?: return null
+        if (ChatTargets.isWhatsApp(old.packageName) && !WhatsAppSearch.sameTarget(action, before, after, node.id)) return null
         if (old.label.isBlank() && old.resourceId.isBlank() && old.bounds != node.bounds) return null
         if (action is AgentAction.Tap && ChatTargets.isWhatsApp(old.packageName) &&
             !ChatTargets.sameRow(old, before, node, after)) return null

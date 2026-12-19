@@ -1,5 +1,9 @@
 package dev.skyfall.runtime
 
+import dev.skyfall.access.react
+import dev.skyfall.core.MessageReaction
+import dev.skyfall.access.DeviceContacts
+import dev.skyfall.core.SpokenContacts
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
@@ -668,6 +672,23 @@ class SkyfallRuntime(context: Context) {
     )
 
     private inner class DeviceBridge : DevicePort {
+        override suspend fun react(target: MessageReaction.Target): ExecResult {
+            val active = service ?: return ExecResult(false, "Accessibility disconnected")
+            return active.react(target) { service !== active || commandStopped() }
+        }
+
+        private fun contacts() = service?.let { active ->
+            DeviceContacts(active) { service !== active || stop.get() }
+        }
+
+        override suspend fun findContacts(spoken: String) = contacts()?.candidates(spoken)
+
+        override suspend fun currentContact(person: SpokenContacts.Person) =
+            !commandStopped() && contacts()?.isCurrent(person) == true
+
+        override suspend fun openProfile(person: SpokenContacts.Person) =
+            !commandStopped() && contacts()?.openWhatsApp(person) == true
+
         override fun wifiAnswer(nodes: List<UiNode>) = WifiStatus.answer(app, nodes)
 
         override fun captureTree(): List<UiNode> =

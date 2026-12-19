@@ -1,6 +1,13 @@
 package dev.skyfall.ui
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +48,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.skyfall.R
 import dev.skyfall.core.CommandRun
 import dev.skyfall.model.ModelStatus
@@ -135,6 +146,7 @@ fun SettingsScreen(
             }
             Text(stringResource(R.string.system_speech_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        ContactControls(busy)
         Group(stringResource(R.string.section_model)) {
             Text(phaseLabel(status.phase), style = MaterialTheme.typography.titleMedium)
             if (status.detail.isNotBlank()) {
@@ -226,6 +238,59 @@ fun SettingsScreen(
         }
         if (note.isNotBlank()) {
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ContactControls(busy: Boolean) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    fun allowed() = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(allowed()) }
+    var denied by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { result ->
+        granted = result
+        denied = !result
+    }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = allowed()
+                if (granted) denied = false
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    Group(stringResource(R.string.section_contacts)) {
+        Text(stringResource(R.string.contacts_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.contacts_body),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!granted) {
+            OutlinedButton(
+                enabled = !busy,
+                onClick = { permission.launch(Manifest.permission.READ_CONTACTS) },
+                shape = RoundedCornerShape(14.dp),
+            ) { Text(stringResource(R.string.contacts_allow)) }
+        }
+        if (granted || denied) {
+            Text(
+                stringResource(if (granted) R.string.contacts_enabled else R.string.contacts_denied),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    val uri = Uri.fromParts("package", context.packageName, null)
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
+                },
+                shape = RoundedCornerShape(14.dp),
+            ) { Text(stringResource(R.string.contacts_manage)) }
         }
     }
 }

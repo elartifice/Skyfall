@@ -23,6 +23,7 @@ import dev.skyfall.core.CalendarDraft
 import dev.skyfall.core.AppHints
 import dev.skyfall.core.Bounds
 import dev.skyfall.core.ChatTargets
+import dev.skyfall.core.WhatsAppSearch
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.NodeLabels
 import dev.skyfall.core.ManualScreens
@@ -247,10 +248,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
         if (handle.isPassword || !handle.isEnabled || !handle.isVisibleToUser) {
             return ExecResult(false, "I can't write in that field.")
         }
-        val composer = ChatTargets.isEntry(target.packageName, target.resourceId)
+        val verifyField = ChatTargets.isEntry(target.packageName, target.resourceId) ||
+            WhatsAppSearch.isSearchInput(target.packageName, target.resourceId)
         if (!handle.isFocused) {
             handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            if (composer) {
+            if (verifyField) {
                 // Focus may restore a saved draft or swap the editor. Reacquire its live handle.
                 val fresh = captureTree()
                 val rebound = NodeRebind.align(action, nodes, fresh) as? AgentAction.Type
@@ -260,10 +262,10 @@ class SkyfallAccessibilityService : AccessibilityService() {
                     ?: return ExecResult(false, "The text field is no longer available.")
             }
         }
-        if (composer && (!handle.refresh() || !handle.isFocused || !handle.isEnabled ||
+        if (verifyField && (!handle.refresh() || !handle.isFocused || !handle.isEnabled ||
                 !handle.isVisibleToUser || handle.isPassword || handle.windowId != target.windowId ||
                 handle.packageName?.toString() != target.packageName ||
-                handle.viewIdResourceName?.substringAfterLast('/') != "entry" ||
+                handle.viewIdResourceName?.substringAfterLast('/') != target.resourceId.substringAfterLast('/') ||
                 (!handle.isShowingHintText && !handle.text.isNullOrEmpty()))) {
             return ExecResult(false, "The chat or draft changed. Nothing was typed.")
         }
@@ -448,7 +450,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
             contentDescription = info.contentDescription?.toString().orEmpty(),
             tooltip = info.tooltipText?.toString().orEmpty(),
             hint = info.hintText?.toString().orEmpty(),
-            preserveInput = ChatTargets.isEntry(pkg, resource),
+            preserveInput = ChatTargets.isEntry(pkg, resource) || WhatsAppSearch.isSearchInput(pkg, resource),
         )
         val rect = Rect()
         info.getBoundsInScreen(rect)

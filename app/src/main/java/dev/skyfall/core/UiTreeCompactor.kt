@@ -27,6 +27,13 @@ object UiTreeCompactor {
 
     private val lists = setOf("RecyclerView", "ListView", "GridView")
 
+    private val contactContext = setOf(
+        "message_list", "message_text", "conversation_row_name", "msg_from_tv", "group_icon", "group_photo", "contactpicker_row_name",
+        "contact_picker_toolbar", "search_section_header", "search_result_header", "conversations_row_header",
+        "search_result_message", "search_grouped_message_result", "search_loading_row", "search_loading_state",
+        "search_progress", "contactpicker_button_one", "contactpicker_button_two",
+    )
+
     fun compact(root: RawNode?, maxNodes: Int = DEFAULT_MAX_NODES): List<UiNode> {
         if (root == null || maxNodes <= 0) return emptyList()
         val enriched = enrich(root)
@@ -38,7 +45,7 @@ object UiTreeCompactor {
             }
             val label = displayLabel(node)
             val preserve = node.resourceId.endsWith("contact_name") ||
-                node.resourceId in setOf("conversation_row_name", "msg_from_tv", "group_icon", "group_photo")
+                node.resourceId in contactContext
             val covered = !preserve && !node.clickable && !node.editable && !node.scrollable &&
                 ancestorLabel != null &&
                 label.isNotBlank() &&
@@ -54,7 +61,7 @@ object UiTreeCompactor {
         // Keep actionable controls before trimming passive text, then restore screen order.
         val selected = if (kept.size <= maxNodes) kept else kept.sortedBy {
             when {
-                it.editable || it.focused || it.resourceId.endsWith("contact_name") -> 0
+                it.editable || it.focused || it.resourceId.endsWith("contact_name") || it.resourceId in contactContext -> 0
                 it.checkable || it.selected || it.resourceId.contains("send") -> 1
                 it.clickable -> 2
                 else -> 3

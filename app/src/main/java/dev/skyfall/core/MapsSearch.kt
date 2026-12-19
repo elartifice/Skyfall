@@ -7,10 +7,11 @@ object MapsSearch {
         """^(?:please\s+)?(?:find|search|look\s+up|navigate|directions?|route|drive|take me|get directions)\b""",
         RegexOption.IGNORE_CASE,
     )
-    private val maps = Regex("""\bmaps\b""", RegexOption.IGNORE_CASE)
+    // Offline speech sometimes drops the final s from "Google Maps".
+    private val maps = Regex("""\b(?:maps|google +map)\b""", RegexOption.IGNORE_CASE)
     private val lookup = Regex(
         """(?:please +)?(?:find|search +for|look +up) +([\p{L}\p{Nd}][\p{L}\p{M}\p{Nd} ,.-]{0,119}?)""" +
-            """ +(?:on|in) +(?:google +)?maps[.!?]?""",
+            """ +(?:on|in) +(?:maps|google +maps?)[.!?]?""",
         RegexOption.IGNORE_CASE,
     )
     private val ambiguous = Regex(

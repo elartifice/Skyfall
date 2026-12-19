@@ -2,6 +2,19 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
+## Messaging checks for 0.1.19
+
+On the Android 15 Pixel 8 Pro emulator `skyfall-dev-fast`, use fictional contacts and incoming SMS in Google Messages. Keep the emulator disconnected from real messaging accounts. Reactions can send a response. Use a short incoming text in an English one-to-one thread with an empty composer.
+
+| Request | What to verify |
+| --- | --- |
+| “Open Messages”, then “Tap Alex” | The correct name appears at the top even when the conversation is several rows down. |
+| “Give the last message a thumbs up” | Check the recipient during the five-second countdown. A 👍 appears on the newest incoming bubble. Cancel a second trial during the countdown and check that nothing changes. |
+| “Type, I'll see you at the Eiffel Tower” | Compare the actual transcription with the draft and check that no outgoing bubble appears. |
+| “Open Mark San Lopez on WhatsApp” | Enable **Settings → Contacts → Allow contact access** in Skyfall. Use a test contact saved as Marc Sanz López outside the visible chat list. Check the corrected name, then verify the conversation title. Repeat with a second matching contact and expect a request for clarification. |
+
+Generated speech played through the emulator microphone exercised Android’s offline recognizer and Skyfall. Google Messages showed the thumbs up on the selected text. This verifies the on-screen response only. Android contact lookup was tested against the emulator’s Contacts provider. WhatsApp profile navigation, search and drafting used simulated screens because the official app had no linked account. Signed-in WhatsApp and a physical Pixel still need testing.
+
 ## Development checks for 0.1.18
 
 Use `skyfall-dev-fast`, the Android 15 Pixel 8 Pro emulator, for Skyfall development. On 19 December 2026 we tested a debug installation with real Andy-Select weights and no cloud credentials. The commands enter the runtime after transcription. We checked the outcomes independently of Skyfall’s success indicator.

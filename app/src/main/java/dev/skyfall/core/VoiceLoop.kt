@@ -17,6 +17,9 @@ object VoiceLoop {
     fun shouldStop(text: String, final: Boolean, running: Boolean): Boolean =
         (final || running) && isStop(text)
 
+    fun retryLocal(error: Int, attempts: Int): Boolean = attempts == 0 &&
+        (error == SpeechErrors.SERVER_DISCONNECTED || error == SpeechErrors.SERVER || error == SpeechErrors.CLIENT)
+
     fun retryDelayMs(failures: Int): Long = 300L shl (failures - 1).coerceIn(0, MAX_ERRORS - 1)
 
     fun silenceExceeded(sinceMs: Long, nowMs: Long): Boolean =

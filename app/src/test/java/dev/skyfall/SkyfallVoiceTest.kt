@@ -103,6 +103,22 @@ class SkyfallVoiceTest {
     }
 
     @Test
+    fun disconnectedLocalProviderGetsOneRetryAndRetiredResultsAreIgnored() {
+        val first = current()
+        first.triggerOnError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        advance(600)
+        assertTrue(first.isDestroyed)
+        val second = current()
+        assertNotSame(first, second)
+        first.triggerOnResults(words("tap send"))
+        second.triggerOnError(SpeechRecognizer.ERROR_SERVER)
+        advance(600)
+        assertFalse(voice.active)
+        assertTrue(commands.isEmpty())
+        assertEquals(second, current())
+    }
+
+    @Test
     fun missingPackStopsWithoutNetworkPermissionFromTheUser() {
         assertFalse(prefs.allowSystemSpeech)
         val local = current()

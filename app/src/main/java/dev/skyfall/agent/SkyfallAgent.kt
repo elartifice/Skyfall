@@ -12,6 +12,7 @@ import dev.skyfall.core.DevicePort
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.FastPath
 import dev.skyfall.core.ManualScreens
+import dev.skyfall.core.MessageReaction
 import dev.skyfall.core.MapsSearch
 import dev.skyfall.core.StopwatchCommands
 import dev.skyfall.core.Paths
@@ -23,6 +24,9 @@ import dev.skyfall.core.StepLog
 import dev.skyfall.core.UiNode
 import dev.skyfall.core.UiTreeCompactor
 import dev.skyfall.core.VisionFallback
+import dev.skyfall.core.SpokenContacts
+import dev.skyfall.core.WhatsAppOpen
+import dev.skyfall.core.WhatsAppSearch
 import dev.skyfall.core.WhatsAppDraft
 import dev.skyfall.core.WifiQuestion
 import dev.skyfall.core.WriteActionSafeguard
@@ -45,14 +49,21 @@ class SkyfallAgent(
         val command = utterance.trim()
         if (command.isEmpty()) return emptyList()
         // Literal drafts and searches must not be interpreted as sequences of commands.
-        val whatsapp = WhatsAppDraft.isRequest(utterance)
-        val event = if (whatsapp) CalendarDraft.Unrelated else CalendarDraft.parse(utterance)
-        val mapsRequest = MapsSearch.isRequest(utterance) && !whatsapp
+        val isDraft = WhatsAppDraft.isRequest(utterance)
+        val openName = if (isDraft) null else WhatsAppOpen.recipient(command, false)
+        val event = if (isDraft) CalendarDraft.Unrelated else CalendarDraft.parse(utterance)
+        val mapsRequest = MapsSearch.isRequest(utterance) && !isDraft
         val wifi = WifiQuestion.matches(command)
-        val single = whatsapp || event != CalendarDraft.Unrelated || mapsRequest || wifi
+        val single = isDraft || openName != null || event != CalendarDraft.Unrelated || mapsRequest || wifi
         val clauses = if (single) listOf(command) else FastPath.splitClauses(command)
+        // Check the whole request before the general "open X and Y" splitter can
+        // reinterpret a second person's name as an app. Preserve explicit chat steps.
+        if (!single && WhatsAppOpen.explicitLookup(command) &&
+            !ChatTargets.isChatRequest(clauses.getOrNull(1) ?: clauses.firstOrNull().orEmpty())) {
+            return listOf(failed(command, 1, Paths.FAST, "Please name one person on WhatsApp."))
+        }
         if (clauses.size > 1 && clauses.any {
-                MapsSearch.isRequest(it) || WhatsAppDraft.isRequest(it) ||
+                MapsSearch.isRequest(it) || WhatsAppDraft.isRequest(it) || WhatsAppOpen.explicitLookup(it) ||
                     CalendarDraft.parse(it) != CalendarDraft.Unrelated || WifiQuestion.matches(it)
             }) {
             return listOf(failed(command, 1, Paths.FAST, "Please ask for that task by itself."))
@@ -78,7 +89,14 @@ class SkyfallAgent(
                 return listOf(failed(command, 1, Paths.FAST, ManualScreens.MESSAGE))
             }
             if (clauses.size == 1 && canLaunch(snap)) {
-                if (whatsapp) return draftWhatsApp(utterance, snap)
+                if (isDraft) {
+                    val request = WhatsAppDraft.parse(utterance) ?: return listOf(
+                        failed(command, 1, Paths.FAST, "Name one person on WhatsApp and dictate a message to review."))
+                    return whatsapp(command, snap, request.recipient, request.text)
+                }
+                val inWhatsApp = snap.header.packageName == "com.whatsapp" || snap.nodes.any { it.packageName == "com.whatsapp" }
+                val named = openName ?: if (inWhatsApp) WhatsAppOpen.recipient(command, true) else null
+                if (named != null) return whatsapp(command, snap, named, null)
                 if (event is CalendarDraft.Declined) {
                     return listOf(failed(command, 1, Paths.FAST,
                         "Name one event for today or tomorrow with a start and end time, including AM or PM."))
@@ -147,35 +165,106 @@ class SkyfallAgent(
         return steps
     }
 
-    private suspend fun draftWhatsApp(command: String, initial: ScreenSnap): List<StepLog> {
+    private suspend fun whatsapp(
+        command: String,
+        initial: ScreenSnap,
+        spoken: String,
+        body: String?,
+    ): List<StepLog> {
         val steps = mutableListOf<StepLog>()
         fun stop(reason: String) = steps + failed(command, steps.size + 1, Paths.FAST, reason)
-        val request = WhatsAppDraft.parse(command)
-            ?: return stop("Name one person on WhatsApp and dictate a message to review.")
         var current = initial
+        val contacts = port.findContacts(spoken)
+        if (signals.stopped()) return steps
+        if (contacts != null && contacts.size > 1) {
+            return stop("More than one contact matches. Please say their full name.")
+        }
+        val person = contacts?.singleOrNull()
+        val name = person?.name ?: spoken
+        val request = WhatsAppDraft.Request(name, body.orEmpty())
+        fun thread(nodes: List<UiNode>, title: String): Boolean =
+            nodes.all { it.packageName == "com.whatsapp" } && ChatTargets.matchesThread(title, nodes)
+
         suspend fun perform(action: AgentAction, recipient: String? = null): Boolean {
             if (signals.stopped()) return false
-            val result = act(command, steps.size + 1, Paths.FAST, action, current, Trace(), recipient = recipient)
+            val result = act(command, steps.size + 1, Paths.FAST, action, current, Trace(),
+                recipient = recipient, contact = person)
             steps += result
             return result.executed && !signals.stopped()
         }
-        if (current.header.packageName != "com.whatsapp" && current.nodes.none { it.packageName == "com.whatsapp" }) {
-            if (!perform(AgentAction.OpenApp("WhatsApp"))) return steps
-            awaitCheck { request.match(it) != null }
-            if (signals.stopped()) return steps
+
+        suspend fun refresh(ready: (List<UiNode>) -> Boolean): Boolean {
+            awaitCheck(ready)
+            if (signals.stopped()) return false
             current = port.captureScreen()
+            return canLaunch(current) && current.header.packageName in setOf("", "com.whatsapp") &&
+                current.nodes.isNotEmpty() && current.nodes.all { it.packageName == "com.whatsapp" }
         }
-        val row = request.match(current.nodes)
-        val title = row?.let { ChatTargets.titleFor(it.nodeId, current.nodes) }
-        if (!canLaunch(current) || row == null || title == null) {
-            return stop("Open WhatsApp Chats and name one visible person. Try their full name.")
+
+        fun visible(nodes: List<UiNode>): AgentAction.Tap? {
+            if (nodes.any { it.editable } && WhatsAppSearch.field(nodes, name) == null) return null
+            val row = request.match(nodes) ?: return null
+            val title = ChatTargets.titleFor(row.nodeId, nodes) ?: return null
+            return row.takeIf { person == null || title.equals(name, ignoreCase = true) }
         }
-        if (!perform(row)) return steps
-        awaitCheck { ChatTargets.matchesThread(title, it) }
-        if (signals.stopped()) return steps
-        current = port.captureScreen()
-        if (!canLaunch(current) || !ChatTargets.matchesThread(title, current.nodes)) {
-            return stop("I couldn't verify the chat name. Nothing was typed.")
+
+        val changed = "The contact or screen changed. Please ask again."
+        val unavailable = "I couldn't verify the WhatsApp chat. Nothing was typed in a conversation."
+        // A corrected or expanded contact name must be visible to the user before navigation.
+        if (person != null && !name.equals(spoken, true)) {
+            signals.overlay("Confirm", "Open $name in WhatsApp", 5)
+            if (!signals.confirm(AgentAction.OpenApp("WhatsApp")) || signals.stopped()) return stop("cancelled")
+        }
+        if (person != null) {
+            if (!port.currentContact(person) || signals.stopped()) return stop(changed)
+            current = port.captureScreen()
+            if (!canLaunch(current) || initial.header.packageName != current.header.packageName) return stop(changed)
+        }
+        var title = name
+        val start = System.nanoTime()
+        if (body != null || !thread(current.nodes, name)) {
+            // Prefer a uniquely bound WhatsApp profile to a similarly named chat or search hit.
+            val opened = person != null && port.openProfile(person)
+            if (signals.stopped()) return steps
+            if (opened) {
+                if (!refresh { thread(it, name) } || !thread(current.nodes, name)) return stop(unavailable)
+                steps += step(command, 1, Paths.FAST, AgentAction.OpenApp("WhatsApp"), 0, 0,
+                    start, ExecResult(true, "WhatsApp"), Trace())
+            } else {
+                if (current.header.packageName != "com.whatsapp" && current.nodes.none { it.packageName == "com.whatsapp" }) {
+                    if (!perform(AgentAction.OpenApp("WhatsApp"))) return steps
+                    if (!refresh { visible(it) != null || thread(it, name) || WhatsAppSearch.button(it) != null ||
+                            WhatsAppSearch.field(it, name) != null }) return stop(unavailable)
+                }
+                val row = visible(current.nodes)
+                if (row != null) {
+                    title = ChatTargets.titleFor(row.nodeId, current.nodes) ?: return stop(changed)
+                    if (!perform(row)) return steps
+                } else if (body != null || !thread(current.nodes, name)) {
+                    // Without a resolved contact, don't type a guessed name or resolve ambiguous visible rows.
+                    if (person == null) return stop(if (contacts == null)
+                        "I can't find one visible chat. Enable Contacts in Skyfall Settings to look up a saved name."
+                    else "I couldn't find one saved contact. Try the full name or open WhatsApp Chats.")
+                    val button = WhatsAppSearch.button(current.nodes)
+                    if (button != null) {
+                        if (!perform(button)) return steps
+                        if (!refresh { WhatsAppSearch.field(it, name) != null }) return stop(unavailable)
+                    }
+                    val search = WhatsAppSearch.field(current.nodes, name)
+                        ?: return stop("Open WhatsApp Chats or New chat with an empty search field and try again.")
+                    if (!perform(search)) return steps
+                    if (!refresh { WhatsAppSearch.result(it, name) != null }) return stop(unavailable)
+                    val found = WhatsAppSearch.result(current.nodes, name)
+                        ?: return stop("I couldn't find one matching person in WhatsApp. Check the results.")
+                    if (!perform(found)) return steps
+                }
+                if (!refresh { thread(it, title) } || !thread(current.nodes, title)) return stop(unavailable)
+            }
+        }
+        if (person != null && !port.currentContact(person)) return stop(changed)
+        if (body == null) {
+            if (steps.isEmpty()) perform(AgentAction.Done)
+            return steps
         }
         val draft = request.draft(current.nodes)
             ?: return stop("I need an empty WhatsApp message field. Nothing was typed.")
@@ -241,6 +330,21 @@ class SkyfallAgent(
                 launch !is AgentAction.OpenSettings && launch !is AgentAction.OpenPage) {
                 return listOf(failed(command, index(), Paths.FAST, ManualScreens.MESSAGE))
             }
+        }
+        if (MessageReaction.requested(clause) && snap.header.packageName == "com.google.android.apps.messaging") {
+            val target = MessageReaction.target(snap.nodes)
+                ?: return listOf(failed(command, index(), Paths.FAST, "Open a conversation with a visible incoming text."))
+            val tap = AgentAction.Tap(target.message.id)
+            signals.overlay("Confirm", "React 👍 to ${target.sender} in Messages", 5)
+            if (!signals.confirm(tap) || signals.stopped()) return listOf(failed(command, index(), Paths.FAST, "cancelled"))
+            val started = System.nanoTime()
+            val fresh = port.captureScreen()
+            if (fresh.header.manual || fresh.header.packageName != snap.header.packageName ||
+                MessageReaction.target(fresh.nodes) != target || signals.stopped()) {
+                return listOf(failed(command, index(), Paths.FAST, "The conversation changed. Reaction cancelled."))
+            }
+            signals.overlay("Working", "Thumbs up", null)
+            return listOf(step(command, index(), Paths.FAST, tap, 0, 0, started, port.react(target), Trace()))
         }
         if (ScreenQuestions.isQuestion(clause)) {
             return listOf(ScreenQuestions.answer(command, clause, snap, index(), vision, signals))
@@ -427,6 +531,7 @@ class SkyfallAgent(
         ttftMs: Long = 0,
         modelMs: Long = 0,
         recipient: String? = null,
+        contact: SpokenContacts.Person? = null,
     ): StepLog {
         val nodes = snap.nodes
         val started = System.nanoTime()
@@ -479,6 +584,9 @@ class SkyfallAgent(
                 ExecResult(false, "stopped"),
                 trace,
             )
+        }
+        if (contact != null && (!port.currentContact(contact) || signals.stopped())) {
+            return failed(command, stepIndex, path, "The contact changed. Please ask again.")
         }
         if (action is AgentAction.SearchMaps || action is AgentAction.ComposeEvent) {
             val fresh = port.captureScreen()

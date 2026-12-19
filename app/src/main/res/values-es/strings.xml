@@ -85,6 +85,13 @@
     <string name="wifi_note">Unos 1,3 GB. Mejor con Wi-Fi.</string>
 
     <string name="section_phone">Teléfono</string>
+    <string name="section_contacts">Contactos</string>
+    <string name="contacts_title">Buscar contactos de WhatsApp por nombre</string>
+    <string name="contacts_body">Opcional. Skyfall busca nombres en este teléfono entre los contactos con número de teléfono. No sube tu agenda a Internet. Cuando eliges un contacto, Skyfall puede pedirle a WhatsApp que abra su chat.</string>
+    <string name="contacts_allow">Permitir acceso a los contactos</string>
+    <string name="contacts_enabled">Acceso activado. Para quitarlo, abre los ajustes de la aplicación y selecciona Permisos → Contactos → No permitir.</string>
+    <string name="contacts_denied">El acceso está desactivado. Puedes seguir abriendo por nombre los chats visibles.</string>
+    <string name="contacts_manage">Abrir ajustes de la aplicación</string>
     <string name="section_model">Modelo en el dispositivo</string>
     <string name="section_vision">Visión</string>
     <string name="section_updates">Actualizaciones</string>

@@ -249,6 +249,10 @@ data class VisionAnswer(
 )
 
 interface DevicePort {
+    suspend fun react(target: MessageReaction.Target): ExecResult = ExecResult(false, "Reaction unavailable")
+    suspend fun findContacts(spoken: String): List<SpokenContacts.Person>? = null
+    suspend fun currentContact(person: SpokenContacts.Person): Boolean = false
+    suspend fun openProfile(person: SpokenContacts.Person): Boolean = false
     fun captureTree(): List<UiNode>
     fun wifiAnswer(nodes: List<UiNode>): String = WifiQuestion.answer(nodes, null)
     fun captureScreen(): ScreenSnap = ScreenSnap(captureTree())

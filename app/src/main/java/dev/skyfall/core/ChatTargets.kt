@@ -22,7 +22,7 @@ object ChatTargets {
         listOf("ninth", "nine"), listOf("tenth", "ten"),
     )
     private val packages = setOf("com.whatsapp", "com.whatsapp.w4b")
-    private val rowIds = setOf("contact_row_container", "conversation_row_container", "conversations_row", "chat_row")
+    private val rowIds = setOf("contact_row_container", "conversation_row_container", "conversations_row", "chat_row", "conversations_row_content")
     private val nameIds = setOf("conversations_row_contact_name", "conversation_row_name", "conversation_row_contact_name")
     private val groupIds = setOf("msg_from_tv", "group_icon", "group_photo")
     private val group = Regex("""(?i)\b(?:group|grupo|community|comunidad)\b|[&+]""")
@@ -34,6 +34,10 @@ object ChatTargets {
     private data class Row(val node: UiNode, val title: String, val selectable: Boolean)
 
     fun isChatRequest(clause: String): Boolean = target(clause) != null
+
+    internal fun namedRecipient(clause: String): String? = target(clause)?.takeUnless { value ->
+        position.matches(value) || positions.any { value in it }
+    }
 
     fun match(clause: String, nodes: List<UiNode>): AgentAction.Tap? {
         val phrase = target(clause) ?: return null

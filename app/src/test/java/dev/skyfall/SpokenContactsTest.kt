@@ -1,0 +1,81 @@
+package dev.skyfall
+
+import dev.skyfall.core.SpokenContacts.Person
+import dev.skyfall.core.SpokenContacts.candidates
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SpokenContactsTest {
+    private val saved = Person(4_000_000_021L, "Marc Sanz López")
+
+    @Test fun resolvesSpeechVariantsButPreservesTheActualContactIdAndLabel() {
+        val people = listOf(Person(1, "Marco Sanz López"), saved, Person(2, "Mark Sand Lopez"))
+        for (spoken in listOf(
+            "Mark San Lopez", "Marc Sanz López", "MARK SANZ LOPEZ", "  Marc   Sanz  ",
+            "Marc Sanz Lo\u0301pez",
+        )) {
+            assertEquals(spoken, listOf(saved), candidates(spoken, people))
+        }
+        val other = Person(8, "Erik Franz Müller")
+        assertEquals(listOf(other), candidates("Eric Fran Muller", listOf(other)))
+    }
+
+    @Test fun keepsAllNamesakesIncludingExactAndPhoneticSpellingsInEitherOrder() {
+        val people = listOf(Person(1, "Mark"), saved, Person(3, "Marc"), Person(4, "Mark Lee"))
+        for (spoken in listOf("Marc", "Mark")) {
+            assertEquals(people, candidates(spoken, people))
+            assertEquals(people.reversed(), candidates(spoken, people.reversed()))
+        }
+        assertEquals(listOf(people.last()), candidates("Marc Lee", people))
+        val ties = listOf(saved, saved.copy(id = 5), Person(6, "Mark San Lopez"), Person(7, "Marc Sanz Lopez"))
+        assertEquals(ties, candidates("Mark San Lopez", ties))
+    }
+
+    @Test fun shortNamesUseWholeTokensAndLongNamesCanHaveCompoundParts() {
+        val jo = Person(10, "Jo")
+        val people = listOf(jo, Person(11, "Joan"), Person(12, "Al Jo"))
+        assertEquals(listOf(jo), candidates("Jo", people))
+        val long = Person(13, "Ana-María O’Neil de la Cruz")
+        assertEquals(listOf(long), candidates("Ana Maria O'Neil de la Cruz", listOf(long)))
+        assertEquals(listOf(long), candidates("Ana María", listOf(long)))
+        val original = Person(14, "李小明")
+        assertEquals(listOf(original), candidates(original.name, listOf(original)))
+    }
+
+    @Test fun refusesSubstringsDroppedWordsArbitraryTyposAndUnanchoredPhoneticGuesses() {
+        for (spoken in listOf(
+            "M", "Mar", "Mars", "Marks", "Mack", "Marco", "Mara", "Sanz", "Lopez",
+            "Mark Lopez", "Mark San", "Mark Sanz Lop", "Mark San Lopes", "Marc Sanz López Jr",
+        )) {
+            assertTrue(spoken, candidates(spoken, listOf(saved)).isEmpty())
+        }
+        assertTrue(candidates("San", listOf(Person(1, "Sanz"))).isEmpty())
+        assertTrue(candidates("Mark San Lopez", listOf(Person(1, "Marc Sanz López Díaz"))).isEmpty())
+    }
+
+    @Test fun repeatedOrInvalidIdsDoNotResolveEvenWhenOneLabelMatchesExactly() {
+        for (other in listOf(saved, saved.copy(name = "Riley"), saved.copy(name = "Unknown"))) {
+            assertTrue(candidates("Marc", listOf(saved, other)).isEmpty())
+        }
+        for (bad in listOf(0L, -1L)) {
+            assertTrue(candidates("Marc", listOf(saved.copy(id = bad))).isEmpty())
+        }
+    }
+
+    @Test fun excludesGroupsAndInstructionsEvenWhenAskingOnlyForTheFirstName() {
+        for (label in listOf(
+            "Marc & Robin", "Marc + Lee", "Marc and Ava", "Marc o Juan", "Marc Team", "Marc family",
+            "Marc Grupo", "Marc chat", "Marc · preview", "Marc, 12:00", "Marc then send", "Marc\nLee",
+            "Marc\u202eLee", "Marc 2", "Marc...", "Marc 😀", "Marc " + "x".repeat(55),
+        )) {
+            assertTrue(label, candidates("Marc", listOf(Person(1, label))).isEmpty())
+        }
+        for (label in listOf(
+            "", "  ", "?", "42", "+1 222 333 4444", "A", "A B", "Me", "Her", "Everyone", "First",
+            "Segundo", "2nd", "Send", "Open WhatsApp", "tap(3)", "Group", "Unknown", "Search",
+        )) {
+            assertTrue(label, candidates(label, listOf(Person(1, label))).isEmpty())
+        }
+    }
+}
