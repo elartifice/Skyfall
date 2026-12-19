@@ -18,6 +18,7 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import dev.skyfall.R
 import dev.skyfall.core.PillChrome
 import dev.skyfall.core.PillLayout
@@ -117,6 +118,13 @@ object OverlayPill {
             setPadding(px(12), 0, px(12), px(4))
             visibility = View.GONE
         }
+        val cancelVoice = TextView(service).apply {
+            setTextColor(colors.ink)
+            textSize = 13f
+            setPadding(px(12), 0, px(12), px(4))
+            text = service.getString(R.string.pill_say_cancel)
+            visibility = View.GONE
+        }
         val body = TextView(service).apply {
             setTextColor(colors.muted)
             textSize = 12f
@@ -134,9 +142,11 @@ object OverlayPill {
             }
             accessibilityPaneTitle = service.getString(R.string.app_name)
             addView(header)
+            addView(cancelVoice)
             addView(transcript)
             addView(body)
         }
+        val route = RouteBadge(pill, header, colors.bg)
         val maxW = PillLayout.maxWidth(screenW, edge)
         transcript.maxWidth = (maxW - px(24)).coerceAtLeast(px(80))
         val params = WindowManager.LayoutParams(
@@ -165,9 +175,9 @@ object OverlayPill {
                 PillLayout.clampY(savedY, px(44), screenH, status, edge)
             }
         }
-        dragArea.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
-        transcript.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
-        body.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
+        listOf(dragArea, route.view, transcript, cancelVoice, body).forEach { view ->
+            view.setOnTouchListener(dragListener(service, runtime, pill, params, edge, status))
+        }
         try {
             manager.addView(pill, params)
         } catch (error: WindowManager.BadTokenException) {
@@ -185,7 +195,7 @@ object OverlayPill {
         val job = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = job
         job.launch {
-            runtime.overlay.collect { render(it) }
+            runtime.overlay.collect { render(it, close, cancelVoice, route) }
         }
         return true
     }
@@ -265,7 +275,12 @@ object OverlayPill {
         }
     }
 
-    private fun render(state: OverlayUi) {
+    private fun render(
+        state: OverlayUi,
+        closeButton: TextView,
+        cancelHint: TextView,
+        route: RouteBadge,
+    ) {
         val view = root ?: return
         val service = serviceRef ?: return
         view.visibility = if (state.visible) View.VISIBLE else View.GONE
@@ -277,11 +292,16 @@ object OverlayPill {
         val countdown = state.countdownSec
         val subtitle = state.subtitle
         val showStatus = PillChrome.showSubtitle(state.title, subtitle, hint)
-        val key = "${state.visible}|${state.title}|$subtitle|$showStatus|${state.transcript}|${state.listening}|${state.busy}|$countdown"
+        val key = "${state.visible}|${state.title}|$subtitle|$showStatus|${state.transcript}|${state.listening}|${state.busy}|$countdown|${state.voiceCancel}|${state.route}"
         if (key == lastKey) return
         val title = chipLabel(service, state.title)
         // Keep the remaining time visible even when the preview spans several lines.
-        titleView?.text = if (countdown == null) title else "$title · ${countdown}s"
+        titleView?.maxLines = if (countdown != null) 2 else 1
+        titleView?.text = if (countdown != null && state.title == "Countdown") {
+            service.getString(R.string.pill_runs_in, countdown)
+        } else title
+        closeButton.visibility = if (countdown == null) View.VISIBLE else View.GONE
+        cancelHint.visibility = if (state.voiceCancel) View.VISIBLE else View.GONE
         statusView?.maxLines = if (state.busy && countdown == null) 2 else 4
         statusView?.text = subtitle
         statusView?.visibility = if (showStatus) View.VISIBLE else View.GONE
@@ -292,8 +312,11 @@ object OverlayPill {
         transcriptView?.maxWidth = (maxW - (24 * density).toInt()).coerceAtLeast((80 * density).toInt())
         stopButton?.visibility = if (state.busy || state.listening) View.VISIBLE else View.GONE
         stopButton?.text = service.getString(if (countdown == null) R.string.pill_stop else R.string.pill_cancel)
+        val routeDescription = route.show(state.route, maxW)
         val spoken = buildString {
             append(titleView?.text ?: "")
+            if (state.voiceCancel) append(". ").append(cancelHint.text)
+            if (routeDescription != null) append(". ").append(routeDescription)
             if (state.transcript.isNotEmpty()) append(". ").append(state.transcript)
             if (showStatus) append(". ").append(subtitle)
         }
@@ -359,7 +382,6 @@ object OverlayPill {
             "ready" -> R.string.pill_ready
             "listening" -> R.string.pill_listening
             "working" -> R.string.pill_working
-            "confirm" -> R.string.pill_confirm
             "stopping" -> R.string.pill_stopping
             "speech" -> R.string.pill_speech
             "checking" -> R.string.pill_checking
@@ -430,5 +452,77 @@ object OverlayPill {
             }
             postInvalidateOnAnimation()
         }
+    }
+}
+
+/** The route has lower priority than the countdown and its buttons. Never display raw route IDs. */
+internal class RouteBadge(
+    private val pill: LinearLayout,
+    private val header: LinearLayout,
+    pillBackground: Int,
+) {
+    private val night = ColorUtils.calculateLuminance(pillBackground) < 0.5
+    private val fast = Color.parseColor(if (night) "#8AE0BB" else "#145B41")
+    private val local = Color.parseColor(if (night) "#B1CEFF" else "#284F95")
+    private val cloud = Color.parseColor(if (night) "#DCB8FF" else "#713292")
+
+    private fun px(dp: Int) = (dp * pill.resources.displayMetrics.density).toInt()
+
+    val view = TextView(pill.context).apply {
+        textSize = 12f
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(px(7), px(2), px(7), px(2))
+        background = GradientDrawable().apply { cornerRadius = px(16).toFloat() }
+        visibility = View.GONE
+    }
+
+    init {
+        header.addView(view, 1, params(inline = true))
+    }
+
+    private fun params(inline: Boolean): LinearLayout.LayoutParams {
+        val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+        return LinearLayout.LayoutParams(wrap, wrap).apply {
+            if (inline) {
+                marginEnd = px(7)
+            } else {
+                marginStart = px(12)
+                bottomMargin = px(4)
+            }
+        }
+    }
+
+    fun show(name: String?, maxWidth: Int): CharSequence? {
+        val (label, description, ink) = when (name) {
+            "fast" -> Triple(R.string.pill_route_fast, R.string.pill_route_fast_description, fast)
+            "local" -> Triple(R.string.pill_route_local, R.string.pill_route_local_description, local)
+            "gemini" -> Triple(R.string.provider_gemini, R.string.pill_route_gemini_description, cloud)
+            "cloud" -> Triple(R.string.pill_route_cloud, R.string.pill_route_cloud_description, cloud)
+            else -> {
+                view.visibility = View.GONE
+                view.text = ""
+                view.contentDescription = null
+                return null
+            }
+        }
+        view.setText(label)
+        view.contentDescription = view.resources.getString(description)
+        view.visibility = View.VISIBLE
+        view.setTextColor(ink)
+        (view.background as GradientDrawable).setColor(ColorUtils.setAlphaComponent(ink, 28))
+
+        // Measure the full translated title and controls before fitting the badge. Larger
+        // fonts get a separate row instead of squeezing the countdown or Cancel button.
+        val inline = view.parent === header
+        val natural = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        header.measure(natural, natural)
+        if (!inline) view.measure(natural, natural)
+        val needed = header.measuredWidth + if (inline) 0 else view.measuredWidth + px(7)
+        val fits = needed <= maxWidth
+        if (fits != inline) {
+            (if (inline) header else pill).removeView(view)
+            (if (fits) header else pill).addView(view, 1, params(fits))
+        }
+        return view.contentDescription
     }
 }

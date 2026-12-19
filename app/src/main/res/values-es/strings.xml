@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Skyfall</string>
-    <string name="accessibility_description">Skyfall lee la pantalla que estás viendo y hace los toques, desplazamientos y aperturas de apps que pides por voz. Toca el botón de accesibilidad o la pastilla de estado para empezar a escuchar, y tócalo otra vez para parar. Sigue escuchando hasta que digas stop o para, toques Detener, o te quedes en silencio 30 segundos. Espera cinco segundos antes de escribir o tocar Enviar, Eliminar, Pagar, Confirmar o Enviar formulario, y Cancelar en la pastilla detiene esa acción.</string>
+    <string name="accessibility_description">Skyfall usa el texto y los controles en pantalla para ejecutar comandos de voz o escritos. Toca el acceso directo o el indicador de estado para escuchar. Toca de nuevo o di «para» para terminar. Al terminar la cuenta atrás, la acción se ejecuta automáticamente. Toca Cancelar para detenerla. Si diste la orden por voz, también puedes decir «cancela». Revisa el contenido privado antes de activar el envío opcional de capturas en Ajustes.</string>
     <string name="listening_notification">El micrófono está activo para órdenes de voz.</string>
     <string name="listen_hint">Di una orden. Di stop o para cuando termines.</string>
     <string name="mic_then_pill">Permite el micrófono y vuelve a tocar la pastilla.</string>
@@ -22,10 +22,10 @@
 
     <string name="empty_title">¿Qué quieres que haga Skyfall?</string>
     <string name="empty_body">Escucha y actúa en este teléfono.</string>
-    <string name="suggest_alarm">Pon una alarma a las 7:30</string>
-    <string name="suggest_bluetooth">Activa el Bluetooth</string>
-    <string name="suggest_screen">¿Qué hay en mi pantalla?</string>
-    <string name="suggest_settings">Abre Ajustes</string>
+    <string name="suggest_alarm">Abre las alarmas</string>
+    <string name="suggest_bluetooth">Abre Bluetooth</string>
+    <string name="suggest_wifi">¿Estoy en Wi-Fi?</string>
+    <string name="suggest_event">Crea un evento</string>
     <string name="composer_hint">Pídeselo a Skyfall</string>
     <string name="listening">Escuchando</string>
 
@@ -56,11 +56,26 @@
 
     <string name="onboard_kicker">Paso %1$d de 3</string>
     <string name="onboard_title_access">Deja que Skyfall vea la pantalla</string>
-    <string name="onboard_body_access">Activa el servicio de accesibilidad para que Skyfall pueda tocar, desplazarse y abrir aplicaciones.</string>
+    <string name="onboard_body_access">Skyfall usa Accesibilidad para leer texto y controles visibles, incluidos mensajes privados. Toca, desplaza y escribe cuando se lo pides. Los datos de pantalla se quedan en el dispositivo salvo que configures la visión opcional en Ajustes.</string>
     <string name="onboard_enable">Activar accesibilidad</string>
     <string name="onboard_access_on">La accesibilidad está activada.</string>
     <string name="onboard_title_mic">Permite el micrófono</string>
-    <string name="onboard_body_mic">Skyfall te escucha en este teléfono. Puedes hablar desde el chat o desde la pastilla sobre otras apps.</string>
+    <string name="onboard_body_mic">Activa la escucha desde el chat o la pastilla. La voz se reconoce en este teléfono salvo que actives el reconocimiento del sistema en Ajustes.</string>
+    <string name="system_speech">Permitir reconocimiento de voz del sistema</string>
+    <string name="speech_pack_title">Reconocimiento de voz local · %1$s</string>
+    <string name="speech_pack_checking">Comprobando el paquete de idioma…</string>
+    <string name="speech_pack_ready">El paquete de voz está instalado y listo para usar sin conexión.</string>
+    <string name="speech_pack_available">Descarga el paquete de idioma para reconocer la voz sin conexión. La descarga consume datos.</string>
+    <string name="speech_pack_pending">Android ha puesto la descarga en cola. Vuelve a comprobarlo en un momento.</string>
+    <string name="speech_pack_requested">Descarga solicitada. Vuelve a comprobarlo para confirmar la instalación.</string>
+    <string name="speech_pack_unavailable">Android no ha indicado que haya un paquete de voz sin conexión para este idioma.</string>
+    <string name="speech_pack_error">Android no ha podido confirmar el estado del paquete de voz. Inténtalo de nuevo.</string>
+    <string name="speech_pack_download">Descargar paquete de voz</string>
+    <string name="speech_pack_check">Volver a comprobar</string>
+    <string name="system_speech_body">Si el reconocimiento local no está disponible, el servicio de voz de Android puede enviar tu audio a su proveedor para transcribirlo. Cambiar este ajuste detiene la sesión de voz actual.</string>
+    <string name="speech_local_unavailable">Instala un paquete de voz o permite el reconocimiento del sistema en los ajustes de Skyfall.</string>
+    <string name="speech_unavailable">El reconocimiento de voz no está disponible en este dispositivo.</string>
+    <string name="speech_network_notice">El servicio de voz del sistema puede enviar audio a su proveedor.</string>
     <string name="onboard_allow_mic">Permitir micrófono</string>
     <string name="onboard_mic_on">El micrófono está permitido.</string>
     <string name="onboard_title_model">Descarga el modelo del teléfono</string>
@@ -70,11 +85,18 @@
     <string name="wifi_note">Unos 1,3 GB. Mejor con Wi-Fi.</string>
 
     <string name="section_phone">Teléfono</string>
+    <string name="section_contacts">Contactos</string>
+    <string name="contacts_title">Buscar contactos de WhatsApp por nombre</string>
+    <string name="contacts_body">Opcional. Skyfall busca nombres en este teléfono entre los contactos con número de teléfono. No sube tu agenda a Internet. Cuando eliges un contacto, Skyfall puede pedirle a WhatsApp que abra su chat.</string>
+    <string name="contacts_allow">Permitir acceso a los contactos</string>
+    <string name="contacts_enabled">Acceso activado. Para quitarlo, abre los ajustes de la aplicación y selecciona Permisos → Contactos → No permitir.</string>
+    <string name="contacts_denied">El acceso está desactivado. Puedes seguir abriendo por nombre los chats visibles.</string>
+    <string name="contacts_manage">Abrir ajustes de la aplicación</string>
     <string name="section_model">Modelo en el dispositivo</string>
     <string name="section_vision">Visión</string>
     <string name="section_updates">Actualizaciones</string>
     <string name="section_developer">Desarrollo</string>
-    <string name="developer_body">Cada orden guarda la ruta, el prompt enviado a Andy, la puntuación, la acción interpretada y el resultado.</string>
+    <string name="developer_body">Estos detalles pueden incluir texto privado. Los diagnósticos copiados incluyen rutas, tiempos, resultados, códigos de error y modelos de visión conocidos. Excluyen órdenes, texto de pantalla y claves.</string>
     <string name="developer_prompt">Prompt</string>
     <string name="developer_raw">Salida en bruto</string>
     <string name="developer_parsed">Interpretado</string>
@@ -83,7 +105,7 @@
     <string name="section_advanced">Avanzado</string>
     <string name="advanced_note">Herramientas de desarrollo para la prueba de cinco órdenes.</string>
     <string name="accessibility_title">Accesibilidad</string>
-    <string name="accessibility_body">Skyfall lee la pantalla y hace lo que pides.</string>
+    <string name="accessibility_body">Skyfall usa Accesibilidad para leer texto y controles visibles, incluidos mensajes privados. Toca, desplaza y escribe cuando se lo pides. Los datos de pantalla se quedan en el dispositivo salvo que configures la visión opcional en Ajustes.</string>
     <string name="accessibility_settings">Ajustes de accesibilidad</string>
     <string name="turn_on_skyfall">Activar Skyfall</string>
     <string name="model_cpu">CPU</string>
@@ -102,7 +124,7 @@
     <string name="provider_gemini">Gemini</string>
     <string name="provider_openai">Compatible con OpenAI</string>
     <string name="api_key">Clave de API</string>
-    <string name="model_gemini_hint">Modelo (por defecto gemini-2.5-flash)</string>
+    <string name="model_gemini_hint">ID del modelo (por defecto gemini-3.5-flash-lite)</string>
     <string name="model_openai_hint">Modelo (por defecto gpt-4o-mini)</string>
     <string name="base_url">URL base</string>
     <string name="check_updates">Buscar actualizaciones</string>
@@ -115,7 +137,8 @@
     <string name="self_test_note">Cinco peticiones de herramientas con la CPU o la GPU actual.</string>
     <string name="run_self_test">Ejecutar autotest JSON</string>
     <string name="log">Registro</string>
-    <string name="copy_json">Copiar JSON</string>
+    <string name="copy_json">Copiar diagnóstico</string>
+    <string name="diagnostics_copied">Se ha copiado el diagnóstico sin texto de pantalla ni órdenes.</string>
     <string name="no_commands">Aún no hay órdenes.</string>
     <string name="pass_label">bien</string>
     <string name="fail_label">mal</string>
@@ -124,7 +147,9 @@
     <string name="pill_ready">En el dispositivo</string>
     <string name="pill_listening">Escuchando</string>
     <string name="pill_working">Trabajando</string>
-    <string name="pill_confirm">Confirmar</string>
+    <string name="pill_runs_in">Se hará en %1$d s</string>
+    <string name="pill_say_cancel">Di «cancela» para detenerlo.</string>
+    <string name="pill_preparing">Preparando</string>
     <string name="pill_stopping">Parando</string>
     <string name="pill_speech">Voz</string>
     <string name="pill_checking">Comprobando</string>
@@ -140,4 +165,12 @@
     <string name="command_model_failed">El modelo local no se pudo iniciar. Revisa los ajustes de Skyfall.</string>
     <string name="command_model_starting">El modelo local se está iniciando. Inténtalo en un momento.</string>
     <string name="mic_start_failed">Abre Skyfall para volver a iniciar el micrófono.</string>
+    <string name="gemini_model">Modelo de Gemini</string>
+    <string name="gemini_custom">ID de modelo personalizado</string>
+    <string name="gemini_test">Probar Gemini</string>
+    <string name="gemini_testing">Probando Gemini…</string>
+    <string name="gemini_test_ok">Gemini reconoció la imagen en %1$d ms.</string>
+    <string name="gemini_test_unverified">Gemini respondió, pero no identificó la imagen de prueba.</string>
+    <string name="gemini_test_failed">No se pudo completar la prueba de Gemini. Inténtalo otra vez.</string>
+    <string name="gemini_test_body">La prueba envía a Google un cuadrado azul y una pregunta sobre su color. No comparte tu pantalla ni tus contactos. La API puede tener un coste.</string>
 </resources>

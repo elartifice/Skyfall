@@ -9,10 +9,10 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import dev.skyfall.R
 import dev.skyfall.core.ListenNext
 import dev.skyfall.core.SpeechErrors
 import dev.skyfall.core.VoiceLoop
-import java.util.Locale
 
 /**
  * One recognizer at a time, owned on the main thread. A voice command has
@@ -30,6 +30,8 @@ class SkyfallVoice(
     private val onIdle: () -> Unit,
     private val onMicDenied: () -> Unit,
     private val onLevel: (Float) -> Unit = {},
+    private val allowSystemSpeech: () -> Boolean = { false },
+    private val onUnresolved: () -> Unit = onStop,
 ) {
     private val app = context.applicationContext
     private var recognizer: SpeechRecognizer? = null
@@ -38,17 +40,26 @@ class SkyfallVoice(
     private var onDevice = false
     private var fellBack = false
     private var failures = 0
+    private var localRetries = 0
     private var lastLevelMs = 0L
+    private var readyForSpeech = false
+    private var awaitingFinal = false
     private val restart = Runnable { listen() }
     private val quietTimeout = Runnable {
         if (mode == Mode.COMMAND || mode == Mode.DICTATION) goIdle(null)
     }
     private val noResponse = Runnable {
         // Only a missing response to startup, never ordinary silence.
-        if (mode != Mode.IDLE && onDevice && !fellBack) fallBack()
+        if (mode != Mode.IDLE && onDevice && !fellBack) recoverLocal(SpeechErrors.SERVER_DISCONNECTED)
     }
 
     val active: Boolean get() = mode != Mode.IDLE
+
+    /** A scheduled restart, an allocated recognizer, and RMS callbacks alone do not prove readiness. */
+    val interruptReady: Boolean get() = mode == Mode.INTERRUPT && readyForSpeech
+
+    /** Keep waiting through onEndOfSpeech: the recognizer may still be decoding "cancel". */
+    val interruptPending: Boolean get() = mode == Mode.INTERRUPT && awaitingFinal
 
     fun startDictation() = begin(Mode.DICTATION)
 
@@ -60,14 +71,17 @@ class SkyfallVoice(
         if (mode != Mode.INTERRUPT) return
         mode = Mode.COMMAND
         failures = 0
+        localRetries = 0
         resetSilenceBudget()
         onListening(true, "")
-        restartAfter(RESTART_MS)
+        // Let Android release the interrupt recognizer before binding a new command session.
+        restartAfter(if (recognizer != null) REBIND_MS else RESTART_MS)
     }
 
     private fun begin(next: Mode) {
         if (active) return
         fellBack = false
+        localRetries = 0
         failures = 0
         lastLevelMs = 0L
         mode = next
@@ -101,7 +115,8 @@ class SkyfallVoice(
         if (!active) return
         val session = createRecognizer()
         if (session == null) {
-            goIdle("Speech recognition is unavailable on this device.")
+            goIdle(if (!allowSystemSpeech()) app.getString(R.string.speech_local_unavailable)
+                else app.getString(R.string.speech_unavailable))
             return
         }
         recognizer = session
@@ -109,7 +124,7 @@ class SkyfallVoice(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, app.resources.configuration.locales[0].toLanguageTag())
             if (onDevice) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         if (onDevice && mode != Mode.INTERRUPT) main.postDelayed(noResponse, START_TIMEOUT_MS)
@@ -119,7 +134,7 @@ class SkyfallVoice(
         } catch (_: SecurityException) {
             handleError(SpeechErrors.INSUFFICIENT_PERMISSIONS)
         } catch (_: RuntimeException) {
-            if (onDevice && !fellBack && mode != Mode.INTERRUPT) fallBack()
+            if (onDevice && !fellBack && mode != Mode.INTERRUPT) recoverLocal(SpeechErrors.CLIENT)
             else handleError(SpeechErrors.CLIENT)
         }
     }
@@ -128,11 +143,18 @@ class SkyfallVoice(
     // listener or a single "active" flag can't identify the retired session.
     private fun listener(session: SpeechRecognizer) = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
-            if (session === recognizer) main.removeCallbacks(noResponse)
+            if (session !== recognizer) return
+            main.removeCallbacks(noResponse)
+            if (mode == Mode.INTERRUPT) readyForSpeech = true
         }
 
         override fun onBeginningOfSpeech() {
-            if (session === recognizer) main.removeCallbacks(noResponse)
+            if (session !== recognizer) return
+            main.removeCallbacks(noResponse)
+            if (mode == Mode.INTERRUPT) {
+                readyForSpeech = true
+                awaitingFinal = true
+            }
         }
 
         override fun onRmsChanged(rmsdB: Float) {
@@ -164,14 +186,27 @@ class SkyfallVoice(
     }
 
     private fun deliver(bundle: Bundle?, final: Boolean) {
-        val text = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+        val alternatives = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+        if (mode == Mode.INTERRUPT) {
+            // Only a cancellation can come from an alternate hypothesis. Neither "yes" nor
+            // "confirm" can dispatch anything or shorten the remaining cancellation window.
+            if (alternatives.any { VoiceLoop.shouldStop(it.orEmpty(), final, running = true) }) {
+                onStop()
+                return
+            }
+            if (!final && alternatives.any { !it.isNullOrBlank() }) {
+                readyForSpeech = true
+                awaitingFinal = true
+            }
+        }
+        val text = alternatives.firstOrNull().orEmpty()
         if (text.isBlank()) {
             if (final) handleError(SpeechErrors.NO_MATCH)
             return
         }
         main.removeCallbacks(noResponse)
         failures = 0
-        if (mode != Mode.DICTATION && VoiceLoop.shouldStop(text, final, mode == Mode.INTERRUPT)) {
+        if (mode == Mode.COMMAND && VoiceLoop.shouldStop(text, final, running = false)) {
             onStop()
             return
         }
@@ -203,13 +238,21 @@ class SkyfallVoice(
     }
 
     private fun handleError(error: Int) {
+        val unresolved = interruptPending
         if (error == SpeechErrors.INSUFFICIENT_PERMISSIONS) {
             goIdle(SpeechErrors.plain(error))
             onMicDenied()
+            if (unresolved) onUnresolved()
+            return
+        }
+        // After speech begins, even a blank final or ERROR_NO_MATCH can be a lost cancellation.
+        // A quiet recognizer timeout without speech still follows the normal retry path below.
+        if (unresolved) {
+            onUnresolved()
             return
         }
         if (mode != Mode.INTERRUPT && onDevice && !fellBack && SpeechErrors.retryWithDefault(error)) {
-            fallBack()
+            recoverLocal(error)
             return
         }
         if (mode == Mode.DICTATION) {
@@ -238,9 +281,28 @@ class SkyfallVoice(
         }
     }
 
+    private fun recoverLocal(error: Int) {
+        // A provider can disconnect while switching apps. Retry it once, without
+        // replaying an utterance or extending the command's silence deadline.
+        if (VoiceLoop.retryLocal(error, localRetries)) {
+            localRetries++
+            restartAfter(REBIND_MS)
+            return
+        }
+        if (!allowSystemSpeech() && localRetries > 0 && VoiceLoop.retryLocal(error, 0)) {
+            goIdle(SpeechErrors.plain(error))
+            return
+        }
+        fallBack()
+    }
+
     private fun fallBack() {
+        if (!allowSystemSpeech()) {
+            goIdle(app.getString(R.string.speech_local_unavailable))
+            return
+        }
         fellBack = true
-        onNotice("Trying the system speech service. It may use the network.")
+        onNotice(app.getString(R.string.speech_network_notice))
         restartAfter(VoiceLoop.retryDelayMs(1))
     }
 
@@ -255,16 +317,18 @@ class SkyfallVoice(
                 return created
             }
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(app)) return null
+        if (!allowSystemSpeech() || !SpeechRecognizer.isRecognitionAvailable(app)) return null
         if (!fellBack) {
             if (mode == Mode.INTERRUPT) return null
             fellBack = true
-            onNotice("Using the system speech service. It may use the network.")
+            onNotice(app.getString(R.string.speech_network_notice))
         }
         return runCatching { SpeechRecognizer.createSpeechRecognizer(app) }.getOrNull()
     }
 
     private fun release() {
+        readyForSpeech = false
+        awaitingFinal = false
         main.removeCallbacks(noResponse)
         main.removeCallbacks(restart)
         val session = recognizer ?: return
@@ -282,5 +346,6 @@ class SkyfallVoice(
         const val LEVEL_MS = 50L
         const val START_TIMEOUT_MS = 5_000L
         const val RESTART_MS = 180L
+        const val REBIND_MS = 375L
     }
 }

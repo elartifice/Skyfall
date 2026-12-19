@@ -11,8 +11,9 @@ object NodeLabels {
         contentDescription: String,
         tooltip: String = "",
         hint: String = "",
+        preserveInput: Boolean = false,
     ): Pair<String, String> {
-        val visible = text.trim()
+        val visible = if (preserveInput) text else text.trim()
         val described = contentDescription.trim().ifBlank { tooltip.trim() }.ifBlank {
             if (visible.isBlank()) hint.trim() else ""
         }

@@ -97,11 +97,22 @@ class ModelInstallTest {
         val dir = tempDir()
         val source = File(dir, "in.litertlm").apply { writeText("weights") }
         val destination = File(dir, "models/gemma-4-E2B-it.litertlm")
-        val result = ModelInstall.place(source, destination, minBytes = 4)
+        val result = ModelInstall.place(source, destination, minBytes = 4, expectedSha256 = ModelInstall.sha256(source))
         assertTrue(result is ModelInstall.Result.Installed)
         assertEquals("weights", destination.readText())
         assertFalse(source.exists())
         assertEquals(destination.parentFile, ModelInstall.stagingFile(destination).parentFile)
+    }
+
+    @Test
+    fun checksumFailurePreservesTheCurrentModel() {
+        val dir = tempDir()
+        val destination = File(dir, "current").apply { writeText("valid model") }
+        val source = File(dir, "new").apply { writeText("other model") }
+        assertEquals(ModelInstall.Result.InvalidChecksum, ModelInstall.place(source, destination,
+            minBytes = 4, expectedSha256 = ModelInstall.sha256(destination)))
+        assertEquals("valid model", destination.readText())
+        assertFalse(source.exists())
     }
 
     @Test

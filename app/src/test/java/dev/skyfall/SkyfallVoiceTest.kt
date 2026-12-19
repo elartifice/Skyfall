@@ -11,6 +11,7 @@ import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import dev.skyfall.core.VoiceLoop
+import dev.skyfall.prefs.SkyfallPrefs
 import dev.skyfall.voice.SkyfallVoice
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -31,12 +32,14 @@ import org.robolectric.shadows.ShadowSpeechRecognizer
 @Config(sdk = [33], application = Application::class)
 class SkyfallVoiceTest {
     private lateinit var voice: SkyfallVoice
+    private lateinit var prefs: SkyfallPrefs
     private val commands = mutableListOf<String>()
     private var stopped = 0
 
     @Before
     fun setup() {
         val app = RuntimeEnvironment.getApplication()
+        prefs = SkyfallPrefs(app)
         ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
         shadowOf(app.packageManager).addResolveInfoForIntent(
             Intent(RecognitionService.SERVICE_INTERFACE),
@@ -58,6 +61,7 @@ class SkyfallVoiceTest {
             onStop = { stopped++; voice.stop() },
             onIdle = {},
             onMicDenied = {},
+            allowSystemSpeech = { prefs.allowSystemSpeech },
         )
         voice.startCommand()
         advance(1)
@@ -83,6 +87,123 @@ class SkyfallVoiceTest {
     }
 
     @Test
+    fun interruptReadinessBelongsToTheCurrentListenerAndSpeechStaysPendingUntilFinal() {
+        val command = current()
+        command.triggerOnReadyForSpeech(Bundle())
+        assertFalse(voice.interruptReady)
+        command.triggerOnResults(words("type hello"))
+        assertTrue(voice.active)
+        assertFalse(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+        advance(400)
+        val interrupt = current()
+        command.triggerOnReadyForSpeech(Bundle())
+        command.triggerOnPartialResults(words("cancel"))
+        interrupt.triggerOnRmsChanged(8f)
+        assertFalse(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+        interrupt.triggerOnReadyForSpeech(Bundle())
+        assertTrue(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+        interrupt.triggerOnPartialResults(words("con"))
+        interrupt.triggerOnEndOfSpeech()
+        assertTrue(voice.interruptPending)
+        interrupt.triggerOnResults(words("confirm"))
+        assertFalse(voice.interruptPending)
+        assertFalse(voice.interruptReady)
+        advance(400)
+        current().triggerOnPartialResults(words("yes"))
+        assertTrue(voice.interruptReady)
+        assertTrue(voice.interruptPending)
+        voice.onCommandFinished()
+        assertFalse(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+        advance(400)
+        assertEquals(listOf("type hello"), commands)
+        assertEquals(0, stopped)
+        voice.stop()
+    }
+
+    @Test
+    fun considersAlternativeCancellationsOnlyDuringAnInterrupt() {
+        current().triggerOnResults(words("type hello", "cancel"))
+        advance(400)
+        val interrupt = current()
+        interrupt.triggerOnPartialResults(words("can sell", "Cancel it!"))
+        interrupt.triggerOnResults(words("confirm"))
+        assertEquals(listOf("type hello"), commands)
+        assertEquals(1, stopped)
+        assertFalse(voice.active)
+        assertFalse(voice.interruptReady)
+        assertFalse(voice.interruptPending)
+    }
+
+    @Test
+    fun aLateFinalCancelWinsEvenWhenDecodingCrossesFiveSeconds() {
+        current().triggerOnResults(words("send message"))
+        advance(400)
+        val interrupt = current()
+        interrupt.triggerOnReadyForSpeech(Bundle())
+        advance(4_999)
+        interrupt.triggerOnPartialResults(words("can"))
+        interrupt.triggerOnEndOfSpeech()
+        advance(250)
+        assertTrue(voice.interruptPending)
+        interrupt.triggerOnResults(words("Please cancel."))
+        assertEquals(1, stopped)
+        assertFalse(voice.active)
+        assertEquals(listOf("send message"), commands)
+    }
+
+    @Test
+    fun silenceAndTemporaryContentionRetryWithoutPromisingReadiness() {
+        current().triggerOnResults(words("send message"))
+        for (error in listOf(
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+        )) {
+            advance(400)
+            val interrupt = current()
+            assertFalse(voice.interruptReady)
+            interrupt.triggerOnReadyForSpeech(Bundle())
+            interrupt.triggerOnPartialResults(words("  "))
+            assertFalse(voice.interruptPending)
+            interrupt.triggerOnError(error)
+            interrupt.triggerOnPartialResults(words("cancel"))
+            assertTrue(voice.active)
+            assertFalse(voice.interruptReady)
+            assertFalse(voice.interruptPending)
+            assertEquals(0, stopped)
+        }
+        voice.stop()
+    }
+
+    @Test
+    fun unresolvedInterruptSpeechCancelsOnProviderFailureOrEmptyFinal() {
+        val errors = listOf(
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, null,
+        )
+        for ((index, error) in errors.withIndex()) {
+            if (index > 0) {
+                voice.startCommand()
+                advance(1)
+            }
+            current().triggerOnResults(words("tap send"))
+            advance(400)
+            val interrupt = current()
+            interrupt.triggerOnPartialResults(words("can"))
+            assertTrue(voice.interruptPending)
+            if (error == null) interrupt.triggerOnResults(words("")) else interrupt.triggerOnError(error)
+            interrupt.triggerOnResults(words("cancel"))
+            advance(400)
+            assertEquals(index + 1, stopped)
+            assertFalse(voice.active)
+            assertFalse(voice.interruptReady)
+            assertFalse(voice.interruptPending)
+        }
+    }
+
+    @Test
     fun retiredInterruptCannotRunAfterReturnToListening() {
         current().triggerOnResults(words("open clock"))
         advance(400)
@@ -99,7 +220,59 @@ class SkyfallVoiceTest {
     }
 
     @Test
-    fun localSilenceDoesNotSwitchRecognizersButMissingPackDoes() {
+    fun disconnectedLocalProviderGetsOneRetryAndRetiredResultsAreIgnored() {
+        val first = current()
+        first.triggerOnError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        advance(600)
+        assertTrue(first.isDestroyed)
+        val second = current()
+        assertNotSame(first, second)
+        first.triggerOnResults(words("tap send"))
+        second.triggerOnError(SpeechRecognizer.ERROR_SERVER)
+        advance(600)
+        assertFalse(voice.active)
+        assertTrue(commands.isEmpty())
+        assertEquals(second, current())
+    }
+
+    @Test
+    fun missingPackStopsWithoutNetworkPermissionFromTheUser() {
+        assertFalse(prefs.allowSystemSpeech)
+        val local = current()
+        local.triggerOnError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+        advance(600)
+        assertFalse(voice.active)
+        assertTrue(local.isDestroyed)
+        assertEquals(local, current())
+    }
+
+    @Test
+    fun noLocalRecognizerCannotStartSystemDictationByDefault() {
+        voice.stop()
+        advance(1)
+        val local = current()
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(false)
+        voice.startDictation()
+        advance(400)
+        assertFalse(voice.active)
+        assertEquals(local, current())
+    }
+
+    @Test
+    fun withdrawingPermissionBeforeRetryPreventsSystemSpeech() {
+        prefs.allowSystemSpeech = true
+        val local = current()
+        local.triggerOnError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+        prefs.allowSystemSpeech = false
+        advance(600)
+        assertFalse(voice.active)
+        assertEquals(local, current())
+    }
+
+    @Test
+    fun withOptInLocalSilenceDoesNotSwitchRecognizersButMissingPackDoes() {
+        prefs.allowSystemSpeech = true
+        assertTrue(SkyfallPrefs(RuntimeEnvironment.getApplication()).allowSystemSpeech)
         assertTrue(current().lastRecognizerIntent.getBooleanExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false))
         current().triggerOnError(SpeechRecognizer.ERROR_NO_MATCH)
         advance(400)
@@ -122,8 +295,8 @@ class SkyfallVoiceTest {
 
     private fun current() = shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
 
-    private fun words(text: String) = Bundle().apply {
-        putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text))
+    private fun words(vararg text: String) = Bundle().apply {
+        putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(*text))
     }
 
     private fun advance(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)

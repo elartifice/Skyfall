@@ -57,10 +57,15 @@ fun SkyfallScreen() {
     var command by rememberSaveable { mutableStateOf("") }
     val seeded by MainActivity.pendingCommand
     var dictateAfterGrant by remember { mutableStateOf(false) }
+    var allowSystemSpeech by remember { mutableStateOf(runtime.prefs.allowSystemSpeech) }
     var seenMicPrompt by remember { mutableIntStateOf(0) }
     val status by runtime.modelStatus.collectAsState()
     val transfer by runtime.modelTransfer.collectAsState()
     val runs by runtime.runs.collectAsState()
+    val report by runtime.reports.state.collectAsState()
+    val createReport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) runtime.reports.start(uri)
+    }
     val busy by runtime.busy.collectAsState()
     val note by runtime.note.collectAsState()
     val listening by runtime.listening.collectAsState()
@@ -71,6 +76,8 @@ fun SkyfallScreen() {
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            // A permission result after leaving the screen must not restart dictation.
+            if (event == Lifecycle.Event.ON_STOP) dictateAfterGrant = false
             if (event == Lifecycle.Event.ON_RESUME) {
                 accessOn = runtime.accessibilityEnabled()
                 micOn = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -96,8 +103,9 @@ fun SkyfallScreen() {
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         micOn = granted
         val activity = context as? Activity
-        if (granted && dictateAfterGrant) {
-            dictateAfterGrant = false
+        val dictate = dictateAfterGrant
+        dictateAfterGrant = false
+        if (granted && dictate) {
             runtime.startDictation()
         } else {
             runtime.onMicResult(granted, activity)
@@ -145,6 +153,11 @@ fun SkyfallScreen() {
             )
             PLACE_SETTINGS -> SettingsScreen(
                 accessOn = accessOn,
+                allowSystemSpeech = allowSystemSpeech,
+                onSystemSpeech = {
+                    runtime.setSystemSpeechAllowed(it)
+                    allowSystemSpeech = it
+                },
                 status = status,
                 transfer = transfer,
                 vision = VisionDraft(
@@ -168,6 +181,13 @@ fun SkyfallScreen() {
                 onCheckUpdate = { updater.checkFromButton() },
                 onStartUpdate = { updater.startUpdate() },
                 onExport = { runtime.exportLog() },
+                report = report,
+                onStartReport = {
+                    runtime.stopVoice()
+                    createReport.launch("Skyfall-diagnostics.json")
+                },
+                onStopReport = { runtime.reports.stop() },
+                onRetryReport = { runtime.reports.retry() },
             )
             else -> ChatScreen(
                 chip = modelChip(status, busy),

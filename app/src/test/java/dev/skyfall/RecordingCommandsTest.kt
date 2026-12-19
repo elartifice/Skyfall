@@ -34,6 +34,21 @@ class RecordingCommandsTest {
         assertEquals(AgentAction.Tap(5), FastPath.match("open Clock", listOf(tab)))
     }
 
+    @Test fun permissionAndInstallPromptsCannotBeDelegated() = runBlocking {
+        for (pkg in listOf("com.android.packageinstaller", "com.google.android.permissioncontroller", "com.android.vending", "dev.skyfall")) {
+            val fixture = Fixture(listOf(control(1, "Allow", pkg)), true, true, manualPackage = pkg)
+            for (request in listOf("tap Allow", "what color is that icon?", "scroll down", "type hello")) {
+                assertFalse(request, fixture.agent.run(request).single().executed)
+            }
+            assertTrue(fixture.dispatched.isEmpty())
+            assertEquals(0, fixture.models)
+            assertEquals(0, fixture.queries)
+        }
+        val settings = Fixture(listOf(control(2, "Allow from this source", "com.android.settings")), true, true)
+        assertFalse(settings.agent.run("tap Allow from this source").single().executed)
+        assertTrue(settings.dispatched.isEmpty())
+    }
+
     @Test fun clockAndCalendarUseDedicatedAndroidScreens() {
         assertEquals(AgentAction.OpenPage(AgentAction.Page.ALARMS), FastPath.match("open the alarm clock", listOf(field)))
         for (words in listOf("create new event", "add new event", "create a new calendar event")) {
@@ -55,6 +70,20 @@ class RecordingCommandsTest {
         assertEquals("meet in the park and send it", FastPath.draftText(quoted))
         assertEquals("meet me in the park", FastPath.draftText("type meet me in the park in message field"))
         assertEquals(listOf("what is on this screen and tap Send"), FastPath.splitClauses("what is on this screen and tap Send"))
+    }
+
+    @Test fun xTimelineAndDraftAreImmediateButOnlyExplicitPublicationStartsTheTimer() = runBlocking {
+        val home = Fixture(listOf(control(1, "For you"), control(2, "Following"), post), false, false)
+        home.agent.run("start a new post")
+        assertEquals(listOf(AgentAction.Tap(6)), home.dispatched)
+        assertTrue(home.approvals.isEmpty())
+        val editor = Fixture(listOf(field, post), false, false)
+        editor.agent.run("type today's notes in the X post")
+        assertEquals(listOf(AgentAction.Type(5, "today's notes")), editor.dispatched)
+        assertTrue(editor.approvals.isEmpty())
+        val filled = Fixture(listOf(field.copy(text = "draft", inputValue = "draft"), post), false, false)
+        filled.agent.run("publish")
+        assertEquals(listOf(AgentAction.Tap(6)), filled.approvals)
     }
 
     @Test fun xDraftDoesNotPublishAndNeverFillsADirectMessage() {
@@ -153,6 +182,7 @@ class RecordingCommandsTest {
         override val ready: Boolean,
         hints: Boolean,
         private val changed: Boolean = false,
+        private val manualPackage: String? = null,
     ) : DevicePort, ActionModel, RunSignals, VisionFallback {
         val agent = SkyfallAgent(this, this, this, this, settle = false)
         val dispatched = mutableListOf<AgentAction>()
@@ -160,6 +190,9 @@ class RecordingCommandsTest {
         var models = 0
         override val configured = true
         override val navigationAdvice = hints
+        override fun captureScreen() = manualPackage?.let {
+            ScreenSnap(emptyList(), ScreenHeader(packageName = it, manual = true))
+        } ?: ScreenSnap(captureTree())
         override fun captureTree() = if (changed && models > 0) nodes.map { it.copy(windowId = 66) } else nodes
         override suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult {
             dispatched += action
@@ -174,7 +207,11 @@ class RecordingCommandsTest {
             return VisionAnswer("Timer", 10)
         }
         override fun stopped() = false
-        override suspend fun confirm(action: AgentAction) = true
+        val approvals = mutableListOf<AgentAction>()
+        override suspend fun confirm(action: AgentAction): Boolean {
+            approvals += action
+            return true
+        }
         override fun overlay(title: String, subtitle: String, countdownSec: Int?) = Unit
     }
 }

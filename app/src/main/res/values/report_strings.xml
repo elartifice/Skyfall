@@ -1,0 +1,12 @@
+<resources>
+    <string name="test_report">Test report</string>
+    <string name="report_details">Choose a new file in Google Drive or on this device. For 24 hours, Skyfall updates it with the last 100 new commands’ categories, app and screen types, control counts, contact match outcomes, model routes, timings and errors. No commands, screen text, names, photos or keys. Anyone with access to that file can read it. Stopping leaves the file in place.</string>
+    <string name="report_start">Choose file for 24 hours</string>
+    <string name="report_saved">Saved %1$d commands. Updates end %2$s. Your file provider handles sync.</string>
+    <string name="report_writing">Saving %1$d commands. Updates end %2$s.</string>
+    <string name="report_error">Couldn’t update the file. %1$d commands held locally until %2$s. Retry or stop and choose another file.</string>
+    <string name="report_setup_failed">Couldn’t keep write access. Choose a different location.</string>
+    <string name="report_retry">Retry now</string>
+    <string name="report_stop">Stop updating file</string>
+    <string name="report_expired">The 24-hour test ended. No further updates.</string>
+</resources>

@@ -1,6 +1,13 @@
 package dev.skyfall
 
 import dev.skyfall.core.AgentAction
+import dev.skyfall.core.Failure
+import dev.skyfall.core.GeminiModel
+import dev.skyfall.core.VisionTrace
+import dev.skyfall.core.VisionUse
+import dev.skyfall.core.LogExport
+import dev.skyfall.core.CommandRun
+import com.google.gson.JsonParser
 import dev.skyfall.core.NoVision
 import dev.skyfall.core.Paths
 import dev.skyfall.core.RunSignals
@@ -33,6 +40,18 @@ class ScreenQuestionsTest {
         ),
         ScreenHeader(app = "Clock"),
     )
+
+    @Test
+    fun hiddenWindowsNeverSuggestAVisionKeyOrAttemptCapture() = runBlocking {
+        val hidden = ScreenSnap(emptyList(), ScreenHeader(windowUnavailable = true))
+        for (vision in listOf(RecordingVision(), NoVision)) {
+            val step = ScreenQuestions.answer("read", "What's on my screen?", hidden, 1, vision, signals)
+            assertFalse(step.executed)
+            assertEquals(Paths.FAST, step.path)
+            assertTrue(step.detail.contains("Android"))
+            assertFalse(step.detail.contains("key"))
+        }
+    }
 
     @Test
     fun spokenOverviewsQuoteActualLabelsAndSkipEditableValues() = runBlocking {
@@ -83,7 +102,7 @@ class ScreenQuestionsTest {
             assertFalse(step.executed)
         }
         assertEquals(0, vision.calls)
-        for (phrase in listOf("How many icons are on the screen?", "How do I look in this photo?", "¿Cómo se ve la imagen?")) {
+        for (phrase in listOf("How many icons are on the screen?", "How do I look in this photo?", "¿Cómo se ve esta imagen?")) {
             assertTrue(phrase, ScreenQuestions.needsPixels(phrase, clock.nodes))
         }
         assertFalse(ScreenQuestions.isQuestion("type how do I send a photo?"))
@@ -92,10 +111,26 @@ class ScreenQuestionsTest {
     @Test
     fun recognizesAccentedWordBoundariesAcrossRuntimes() {
         assertTrue(ScreenQuestions.isQuestion("¿Qué veo?"))
-        assertTrue(ScreenQuestions.needsPixels("¿Qué hay en el menú?", clock.nodes))
+        assertTrue(ScreenQuestions.needsPixels("¿Qué hay en este menú?", clock.nodes))
         assertTrue(ScreenQuestions.needsPixels("¿Qué iconos hay aquí?", clock.nodes))
         assertFalse(ScreenQuestions.isQuestion("quédame"))
         assertFalse(ScreenQuestions.needsPixels("What is on the menúes?", clock.nodes))
+    }
+
+    @Test
+    fun generalVisualVocabularyNeverSharesTheCurrentScreen() = runBlocking {
+        val vision = RecordingVision().apply { navigationAdvice = true }
+        for (phrase in listOf(
+            "What color is the sky?", "What colours go with blue?", "What makes a good photo?",
+            "What is my screen time?", "Where are my screenshots?", "What is a display?",
+            "¿De qué color es el cielo?", "¿Qué color tiene la imagen?", "¿Qué hay en el menú?",
+        )) {
+            assertTrue(phrase, ScreenQuestions.isQuestion(phrase))
+            assertFalse(phrase, ScreenQuestions.needsPixels(phrase, emptyList()))
+            val step = ScreenQuestions.answer(phrase, phrase, ScreenSnap(emptyList()), 1, vision, signals)
+            assertFalse(phrase, step.executed)
+        }
+        assertEquals(0, vision.calls)
     }
 
     @Test
@@ -103,7 +138,7 @@ class ScreenQuestionsTest {
         val vision = RecordingVision()
         for (phrase in listOf(
             "What color is that icon?", "Which dish is cheapest on this menu?",
-            "What does this photo show?", "¿Qué color tiene la imagen?",
+            "What does this photo show?", "¿Qué color tiene esta imagen?",
         )) {
             assertTrue(phrase, ScreenQuestions.needsPixels(phrase, clock.nodes))
             val log = ScreenQuestions.answer(phrase, phrase, clock, 1, vision, signals)
@@ -211,6 +246,42 @@ class ScreenQuestionsTest {
         assertFalse(error.detail.contains("sensitive"))
         vision.reply = { signals.stop = true; VisionAnswer("Blue", 100) }
         assertEquals("stopped", ask().detail)
+    }
+
+    @Test
+    fun diagnosticsSeparateCaptureProviderAndUnverifiedHintsWithoutExportingScreenData() = runBlocking {
+        val vision = RecordingVision().apply { navigationAdvice = true }
+        val privateText = "SensitiveTestData"
+        val phrase = "What color is that icon?"
+        suspend fun ask() = ScreenQuestions.answer(phrase, phrase, clock, 1, vision, signals)
+        vision.reply = { VisionAnswer("", 171, privateText, Failure.SCREENSHOT_UNAVAILABLE) }
+        val capture = ask()
+        vision.reply = {
+            VisionAnswer("", 171, privateText, Failure.ACCESS_DENIED, VisionTrace(true, GeminiModel.default, 403))
+        }
+        val denied = ask()
+        val command = "Find another time zone"
+        vision.reply = { VisionAnswer(privateText, 171, trace = VisionTrace(true, null, 200)) }
+        val hint = requireNotNull(ScreenQuestions.navigationAdvice(
+            command, command, ScreenSnap(listOf(node(1, "Clock"))), 1, vision, signals,
+        ))
+        assertEquals(VisionUse.NAVIGATION_HINT, hint.visionUse)
+        val run = CommandRun(privateText, privateText, listOf(capture, denied, hint), false, 1L)
+        val text = LogExport.toJson(listOf(run), emptyList(), "CPU")
+        for (sensitive in listOf(privateText, command, phrase, "Clock")) assertFalse(text.contains(sensitive))
+        val root = JsonParser.parseString(text).asJsonObject
+        assertEquals("skyfall-diagnostics-4", root["schema"].asString)
+        val steps = root["commands"].asJsonArray[0].asJsonObject["steps"].asJsonArray.map { it.asJsonObject }
+        assertEquals("SCREENSHOT_UNAVAILABLE", steps[0]["reason"].asString)
+        assertFalse(steps[0].has("httpStatus") || steps[0].has("provider"))
+        assertEquals("SCREEN_QUESTION", steps[1]["visionUse"].asString)
+        assertEquals("ACCESS_DENIED", steps[1]["reason"].asString)
+        assertEquals("gemini-3.5-flash-lite", steps[1]["model"].asString)
+        assertEquals(403, steps[1]["httpStatus"].asInt)
+        assertEquals("UNVERIFIED_HINT", steps[2]["reason"].asString)
+        assertEquals("NAVIGATION_HINT", steps[2]["visionUse"].asString)
+        assertEquals("custom", steps[2]["model"].asString)
+        assertEquals(200, steps[2]["httpStatus"].asInt)
     }
 
     private fun node(id: Int, label: String) = UiNode(id, "Button", label, "", true, false, false)

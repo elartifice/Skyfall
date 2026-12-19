@@ -1,0 +1,12 @@
+<resources>
+    <string name="test_report">Informe de pruebas</string>
+    <string name="report_details">Elige un archivo nuevo en Google Drive o en este dispositivo. Durante 24 horas, Skyfall guarda las últimas 100 órdenes nuevas por categoría, tipo de aplicación y pantalla, número de controles, coincidencias de contactos, modelos, tiempos y errores. Se excluyen las órdenes textuales, el texto de pantalla, los nombres, las fotos y las claves. Quien tenga acceso al archivo podrá leerlo. Al detener las actualizaciones, el archivo se conserva.</string>
+    <string name="report_start">Elegir archivo para 24 horas</string>
+    <string name="report_saved">%1$d órdenes guardadas. Se actualiza hasta el %2$s. El proveedor de archivos gestiona la sincronización.</string>
+    <string name="report_writing">Guardando %1$d órdenes. Se actualiza hasta el %2$s.</string>
+    <string name="report_error">No se pudo actualizar el archivo. Se guardan %1$d órdenes localmente hasta el %2$s. Reintenta o detén la prueba y elige otro archivo.</string>
+    <string name="report_setup_failed">No se pudo conservar el permiso de escritura. Elige otra ubicación.</string>
+    <string name="report_retry">Reintentar ahora</string>
+    <string name="report_stop">Dejar de actualizar</string>
+    <string name="report_expired">La prueba de 24 horas ha terminado. No habrá más actualizaciones.</string>
+</resources>

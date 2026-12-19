@@ -1,10 +1,18 @@
 package dev.skyfall.model
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.core.graphics.createBitmap
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonParser
+import dev.skyfall.core.Failure
+import dev.skyfall.core.GeminiModel
 import dev.skyfall.core.VisionAnswer
+import dev.skyfall.core.VisionTrace
 import dev.skyfall.prefs.SkyfallPrefs
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -16,14 +24,14 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class HttpVisionFallback(private val prefs: SkyfallPrefs) {
+class HttpVisionFallback(private val context: Context, private val prefs: SkyfallPrefs) {
     private val active = AtomicReference<VisionClient?>()
 
     fun cancel() {
         active.get()?.cancel()
     }
 
-    suspend fun ask(jpeg: ByteArray, question: String): VisionAnswer {
+    suspend fun ask(jpeg: ByteArray, question: String, onRequest: () -> Unit = {}): VisionAnswer {
         val key = prefs.vlmApiKey.trim()
         val provider = prefs.vlmProvider
         val model = prefs.resolvedModel()
@@ -32,13 +40,31 @@ class HttpVisionFallback(private val prefs: SkyfallPrefs) {
         active.set(client)
         return try {
             withContext(Dispatchers.IO) {
-                client.ask(provider, model, base, key, jpeg, question)
+                val identity = if (provider == SkyfallPrefs.PROVIDER_GEMINI) GeminiAppIdentity.read(context) else null
+                client.ask(provider, model, base, key, jpeg, question, identity, onRequest)
             }
         } finally {
             active.compareAndSet(client, null)
         }
     }
 }
+
+/** Explicit Settings test. The probe never requests a screenshot, UI tree or contact. */
+internal suspend fun testGemini(context: Context, model: String, key: String, client: VisionClient): VisionAnswer =
+    withContext(Dispatchers.IO) {
+        val sample = createBitmap(64, 64)
+        val jpeg = try {
+            sample.eraseColor(Color.BLUE)
+            ByteArrayOutputStream().use {
+                sample.compress(Bitmap.CompressFormat.JPEG, 90, it)
+                it.toByteArray()
+            }
+        } finally {
+            sample.recycle()
+        }
+        client.ask(SkyfallPrefs.PROVIDER_GEMINI, model, "", key, jpeg,
+            "What color is the image? Answer with one English color word.", GeminiAppIdentity.read(context))
+    }
 
 /** One read-only request. Never return response bodies, URLs or exception messages in error logs. */
 internal class VisionClient(
@@ -61,14 +87,21 @@ internal class VisionClient(
         key: String,
         jpeg: ByteArray,
         question: String,
+        identity: GeminiAppIdentity? = null,
+        onRequest: () -> Unit = {},
     ): VisionAnswer {
         val started = System.nanoTime()
         fun elapsed() = (System.nanoTime() - started) / 1_000_000L
-        fun failed(reason: String) = VisionAnswer("", elapsed(), if (stopped) "stopped" else reason)
-        if (stopped) return failed("stopped")
-        if (key.isBlank()) return failed("Add a vision key in Settings.")
-        if (jpeg.isEmpty()) return failed("Screenshot unavailable.")
         val openAi = provider == SkyfallPrefs.PROVIDER_OPENAI
+        var trace = VisionTrace(!openAi, if (openAi) null else GeminiModel.known(model))
+        fun failed(code: Failure, reason: String) = if (stopped) {
+            VisionAnswer("", elapsed(), "stopped", Failure.CANCELLED, trace)
+        } else VisionAnswer("", elapsed(), reason, code, trace)
+        fun cancelled() = failed(Failure.CANCELLED, "stopped")
+        if (stopped) return cancelled()
+        if (key.isBlank()) return failed(Failure.NO_KEY, "Add a vision key in Settings.")
+        if (key.any { it.code !in 33..126 }) return failed(Failure.KEY_REJECTED, "Check the API key for spaces or line breaks.")
+        if (jpeg.isEmpty()) return failed(Failure.SCREENSHOT_UNAVAILABLE, "Screenshot unavailable.")
         val url = try {
             when (provider) {
                 SkyfallPrefs.PROVIDER_OPENAI -> openAiUrl(base)
@@ -77,17 +110,17 @@ internal class VisionClient(
                     require(id.matches(Regex("""[A-Za-z0-9._-]+""")))
                     URL("https://generativelanguage.googleapis.com/v1beta/models/$id:generateContent")
                 }
-                else -> return failed("Select a vision provider in Settings.")
+                else -> return failed(Failure.INVALID_CONFIG, "Select a vision provider in Settings.")
             }
         } catch (_: Exception) {
-            return failed("Check the vision model and HTTPS base URL in Settings.")
+            return failed(Failure.INVALID_CONFIG, "Check the vision model and HTTPS base URL in Settings.")
         }
         val payload = body(openAi, url.host, model, jpeg, question).toByteArray(Charsets.UTF_8)
         return try {
             val connection = connect(url)
             active.set(connection)
             try {
-                if (stopped) return failed("stopped")
+                if (stopped) return cancelled()
                 connection.instanceFollowRedirects = false
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 10_000
@@ -96,17 +129,38 @@ internal class VisionClient(
                 connection.setFixedLengthStreamingMode(payload.size)
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 if (openAi) connection.setRequestProperty("Authorization", "Bearer $key")
-                else connection.setRequestProperty("x-goog-api-key", key)
+                else {
+                    connection.setRequestProperty("x-goog-api-key", key)
+                    if (identity != null) {
+                        connection.setRequestProperty("X-Android-Package", identity.packageName)
+                        connection.setRequestProperty("X-Android-Cert", identity.cert)
+                    }
+                }
+                onRequest()
                 connection.outputStream.use {
-                    if (stopped) return failed("stopped")
+                    if (stopped) return cancelled()
                     it.write(payload)
                 }
 
-                when (val status = connection.responseCode) {
-                    401, 403 -> return failed("Vision access denied. Check the key and model in Settings.")
-                    404 -> return failed("Vision model or endpoint not found. Check Settings.")
-                    429 -> return failed("Vision usage limit reached. Try again later.")
-                    !in 200..299 -> return failed("Vision request failed (HTTP $status).")
+                val status = connection.responseCode
+                trace = trace.copy(httpStatus = status)
+                if (status !in 200..299) {
+                    // Google reports several different failures under the same 400/403 status.
+                    val reason = if (!openAi && status in listOf(400, 401, 403)) googleReason(connection) else null
+                    val (code, message) = when {
+                        reason in setOf("API_KEY_INVALID", "API_KEY_EXPIRED") || status == 401 ->
+                            Failure.KEY_REJECTED to "The provider rejected the API key. Check it in Settings."
+                        reason == "API_KEY_ANDROID_APP_BLOCKED" ->
+                            Failure.APP_RESTRICTED to "This API key does not allow this Android app. Check its app restrictions."
+                        reason == "SERVICE_DISABLED" || reason == "API_KEY_SERVICE_BLOCKED" ->
+                            Failure.SERVICE_DISABLED to "Check Gemini API access for this key and project."
+                        status == 403 -> Failure.ACCESS_DENIED to "Vision access denied. Check the key and model in Settings."
+                        status == 404 -> Failure.MODEL_UNAVAILABLE to "Vision model or endpoint not found. Check Settings."
+                        status == 429 -> Failure.RATE_LIMIT to "Vision usage limit reached. Check the quota or try later."
+                        status in 500..599 -> Failure.PROVIDER_UNAVAILABLE to "Vision provider unavailable. Try again later."
+                        else -> Failure.REQUEST_REJECTED to "Vision request failed (HTTP $status)."
+                    }
+                    return failed(code, message)
                 }
                 val raw = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                     val buffer = CharArray(4096)
@@ -114,25 +168,35 @@ internal class VisionClient(
                         while (true) {
                             val count = reader.read(buffer)
                             if (count < 0) break
-                            if (length + count > 65_536) return failed("Vision response was too large.")
+                            if (length + count > 65_536) return failed(Failure.RESPONSE_TOO_LARGE, "Vision response was too large.")
                             append(buffer, 0, count)
                         }
                     }
                 }
-                if (stopped) return failed("stopped")
-                val answer = parse(openAi, raw).trim()
-                if (answer.isBlank() || answer.contains(key)) return failed("No usable answer from vision.")
-                VisionAnswer(answer, elapsed())
+                if (stopped) return cancelled()
+                val root = JsonParser.parseString(raw).asJsonObject
+                if (!openAi) {
+                    val finish = root.getAsJsonArray("candidates")?.firstOrNull()?.asJsonObject?.get("finishReason")?.asString
+                    if (finish == "MAX_TOKENS") return failed(Failure.OUTPUT_LIMIT,
+                        "Gemini reached the output limit. Try a shorter question.")
+                    if (finish in setOf("SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "RECITATION", "SPII", "IMAGE_SAFETY") ||
+                        root.getAsJsonObject("promptFeedback")?.has("blockReason") == true) {
+                        return failed(Failure.BLOCKED, "Gemini declined this request.")
+                    }
+                }
+                val answer = parse(openAi, root).trim()
+                if (answer.isBlank() || answer.contains(key)) return failed(Failure.EMPTY_ANSWER, "No usable answer from vision.")
+                VisionAnswer(answer, elapsed(), trace = trace)
             } finally {
                 active.compareAndSet(connection, null)
                 connection.disconnect()
             }
         } catch (_: SocketTimeoutException) {
-            failed("Vision timed out. Try again later.")
+            failed(Failure.TIMEOUT, "Vision timed out. Try again later.")
         } catch (_: IOException) {
-            failed("Couldn’t reach the vision provider.")
+            failed(Failure.NETWORK, "Couldn’t reach the vision provider.")
         } catch (_: RuntimeException) {
-            failed("Unexpected response from the vision provider.")
+            failed(Failure.INVALID_RESPONSE, "Unexpected response from the vision provider.")
         }
     }
 
@@ -180,8 +244,25 @@ internal class VisionClient(
         return Gson().toJson(body)
     }
 
-    private fun parse(openAi: Boolean, raw: String): String {
-        val root = JsonParser.parseString(raw).asJsonObject
+    /** Bound even the error body. Never forward provider messages, which may echo inputs. */
+    private fun googleReason(connection: HttpURLConnection): String? = try {
+        connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+            val raw = buildString {
+                val buffer = CharArray(2048)
+                while (length < 16_384) {
+                    val n = reader.read(buffer)
+                    if (n < 0) break
+                    append(buffer, 0, n)
+                }
+            }
+            JsonParser.parseString(raw).asJsonObject.getAsJsonObject("error")
+                ?.getAsJsonArray("details")?.firstNotNullOfOrNull { it.asJsonObject.get("reason")?.asString }
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun parse(openAi: Boolean, root: com.google.gson.JsonObject): String {
         val parts: JsonArray
         if (openAi) {
             val choice = root.getAsJsonArray("choices").firstOrNull()?.asJsonObject ?: return ""

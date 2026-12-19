@@ -1,6 +1,16 @@
 package dev.skyfall.ui
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -21,24 +33,42 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.skyfall.R
+import dev.skyfall.runtime.ReportState
+import dev.skyfall.runtime.ReportStatus
 import dev.skyfall.core.CommandRun
+import dev.skyfall.core.GeminiModel
+import dev.skyfall.model.VisionClient
+import dev.skyfall.model.testGemini
 import dev.skyfall.model.ModelStatus
 import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
+import dev.skyfall.voice.OfflineSpeechPack
+import dev.skyfall.voice.OfflineSpeechPack.Status
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 data class VisionDraft(
     val provider: String,
@@ -75,7 +105,13 @@ fun SettingsScreen(
     onCheckUpdate: () -> Unit,
     onStartUpdate: () -> Unit,
     onExport: () -> Unit,
+    report: ReportState = ReportState(ReportStatus.OFF),
+    onStartReport: () -> Unit = {},
+    onStopReport: () -> Unit = {},
+    onRetryReport: () -> Unit = {},
     modifier: Modifier = Modifier,
+    allowSystemSpeech: Boolean = false,
+    onSystemSpeech: (Boolean) -> Unit = {},
 ) {
     val backCd = stringResource(R.string.cd_back)
     Column(
@@ -106,7 +142,25 @@ fun SettingsScreen(
             Button(onClick = onAccess, shape = RoundedCornerShape(14.dp)) {
                 Text(stringResource(if (accessOn) R.string.accessibility_settings else R.string.turn_on_skyfall))
             }
+            if (Build.VERSION.SDK_INT >= 33) SpeechPackControls()
+            Row(
+                modifier = Modifier.fillMaxWidth().toggleable(
+                    value = allowSystemSpeech,
+                    role = Role.Switch,
+                    onValueChange = onSystemSpeech,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.system_speech),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Switch(checked = allowSystemSpeech, onCheckedChange = null)
+            }
+            Text(stringResource(R.string.system_speech_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        ContactControls(busy)
         Group(stringResource(R.string.section_model)) {
             Text(phaseLabel(status.phase), style = MaterialTheme.typography.titleMedium)
             if (status.detail.isNotBlank()) {
@@ -150,6 +204,31 @@ fun SettingsScreen(
                 Text(stringResource(R.string.check_updates))
             }
         }
+        Group(stringResource(R.string.test_report)) {
+            Text(stringResource(R.string.report_details), style = MaterialTheme.typography.bodySmall)
+            if (report.active) {
+                val deadline = java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.SHORT, java.text.DateFormat.SHORT,
+                ).format(java.util.Date(report.until))
+                val label = when (report.status) {
+                    ReportStatus.SAVED -> R.string.report_saved
+                    ReportStatus.ERROR -> R.string.report_error
+                    else -> R.string.report_writing
+                }
+                Text(stringResource(label, report.count, deadline), style = MaterialTheme.typography.bodyMedium)
+                if (report.status == ReportStatus.ERROR) {
+                    OutlinedButton(onClick = onRetryReport) { Text(stringResource(R.string.report_retry)) }
+                }
+                OutlinedButton(onClick = onStopReport) { Text(stringResource(R.string.report_stop)) }
+            } else {
+                if (report.status == ReportStatus.SETUP_FAILED || report.status == ReportStatus.EXPIRED) {
+                    Text(stringResource(if (report.status == ReportStatus.EXPIRED) R.string.report_expired else R.string.report_setup_failed))
+                }
+                OutlinedButton(onClick = onStartReport, enabled = !busy) {
+                    Text(stringResource(R.string.report_start))
+                }
+            }
+        }
         Group(stringResource(R.string.section_developer)) {
             Text(stringResource(R.string.developer_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(
@@ -162,6 +241,15 @@ fun SettingsScreen(
             }
             runs.forEach { run ->
                 Text(run.utterance, style = MaterialTheme.typography.titleSmall)
+                run.trace?.let { trace ->
+                    val screens = trace.screens.joinToString(" → ") { "${it.area} (${it.kept}/${it.inspected})" }
+                    Text(
+                        "${trace.kind} · ${trace.engines.joinToString(" → ")} · ${trace.durationMs} ms" +
+                            if (screens.isEmpty()) "" else "\n$screens",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
                 run.steps.forEach { step ->
                     Text(
                         "${step.path}  ${step.parsed.ifBlank { step.action }}",
@@ -199,6 +287,85 @@ fun SettingsScreen(
         if (note.isNotBlank()) {
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun ContactControls(busy: Boolean) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    fun allowed() = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(allowed()) }
+    var denied by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { result ->
+        granted = result
+        denied = !result
+    }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = allowed()
+                if (granted) denied = false
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    Group(stringResource(R.string.section_contacts)) {
+        Text(stringResource(R.string.contacts_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.contacts_body),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!granted) {
+            OutlinedButton(
+                enabled = !busy,
+                onClick = { permission.launch(Manifest.permission.READ_CONTACTS) },
+                shape = RoundedCornerShape(14.dp),
+            ) { Text(stringResource(R.string.contacts_allow)) }
+        }
+        if (granted || denied) {
+            Text(
+                stringResource(if (granted) R.string.contacts_enabled else R.string.contacts_denied),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    val uri = Uri.fromParts("package", context.packageName, null)
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
+                },
+                shape = RoundedCornerShape(14.dp),
+            ) { Text(stringResource(R.string.contacts_manage)) }
+        }
+    }
+}
+
+@RequiresApi(33)
+@Composable
+private fun SpeechPackControls() {
+    val context = LocalContext.current.applicationContext
+    val language = LocalConfiguration.current.locales[0].toLanguageTag()
+    var status by remember(language) { mutableStateOf(Status.CHECKING) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(language) { status = OfflineSpeechPack.check(context, language) }
+    fun refresh(download: Boolean) {
+        if (status == Status.CHECKING || download && status != Status.AVAILABLE) return
+        status = Status.CHECKING
+        scope.launch { status = OfflineSpeechPack.check(context, language, download) }
+    }
+
+    Text(stringResource(R.string.speech_pack_title, language), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(status.message), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (status == Status.AVAILABLE) {
+        Button(onClick = { refresh(download = true) }, shape = RoundedCornerShape(14.dp)) {
+            Text(stringResource(R.string.speech_pack_download))
+        }
+    }
+    OutlinedButton(onClick = { refresh(download = false) }, enabled = status != Status.CHECKING, shape = RoundedCornerShape(14.dp)) {
+        Text(stringResource(R.string.speech_pack_check))
     }
 }
 
@@ -256,23 +423,21 @@ private fun VisionGroup(initial: VisionDraft, onVision: (VisionDraft) -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.api_key)) },
             visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
         )
-        OutlinedTextField(
-            value = model,
-            onValueChange = {
+        if (provider == SkyfallPrefs.PROVIDER_GEMINI) {
+            GeminiControls(model, key) {
                 model = it
                 push()
-            },
-            modifier = Modifier.fillMaxWidth(),
-            label = {
-                Text(stringResource(if (provider == SkyfallPrefs.PROVIDER_OPENAI) R.string.model_openai_hint else R.string.model_gemini_hint))
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions.Default,
-            shape = RoundedCornerShape(14.dp),
-        )
+            }
+        } else {
+            ModelInput(model, R.string.model_openai_hint) {
+                model = it
+                push()
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth().toggleable(
                 value = advice,
@@ -324,3 +489,92 @@ private fun phaseLabel(phase: ModelStatus.Phase): String = stringResource(
         ModelStatus.Phase.FAILED -> R.string.phase_failed
     },
 )
+
+@Composable
+private fun ModelInput(value: String, hint: Int, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(hint)) },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+    )
+}
+
+@Composable
+private fun GeminiControls(model: String, apiKey: String, onModel: (String) -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val current = if (model.isBlank()) GeminiModel.default else GeminiModel.known(model)
+    var custom by remember { mutableStateOf(current == null) }
+    var expanded by remember { mutableStateOf(false) }
+    val customLabel = stringResource(R.string.gemini_custom)
+    val selected = if (custom) customLabel else current?.label ?: customLabel
+    val resolved = model.trim().ifBlank { GeminiModel.default.id }
+    val scope = rememberCoroutineScope()
+    val client = remember(apiKey, resolved) { VisionClient() }
+    DisposableEffect(client) { onDispose { client.cancel() } }
+    var testing by remember(client) { mutableStateOf(false) }
+    var result by remember(client) { mutableStateOf("") }
+
+    Text(stringResource(R.string.gemini_model), style = MaterialTheme.typography.titleMedium)
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Text(selected, modifier = Modifier.weight(1f))
+            Text("▾")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (option in GeminiModel.entries) {
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    onClick = {
+                        expanded = false
+                        custom = false
+                        onModel(option.id)
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(customLabel) },
+                onClick = {
+                    expanded = false
+                    custom = true
+                },
+            )
+        }
+    }
+    if (custom) ModelInput(model, R.string.model_gemini_hint, onModel)
+    Text(stringResource(R.string.gemini_test_body), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    OutlinedButton(
+        enabled = apiKey.isNotBlank() && !testing,
+        shape = RoundedCornerShape(14.dp),
+        onClick = {
+            testing = true
+            result = ""
+            val key = apiKey.trim()
+            scope.launch {
+                try {
+                    val answer = testGemini(context, resolved, key, client)
+                    result = when {
+                        answer.error != null -> answer.error + (answer.trace?.httpStatus?.let { " (HTTP $it)" } ?: "")
+                        answer.text.trim().trimEnd('.').equals("blue", true) ->
+                            context.getString(R.string.gemini_test_ok, answer.totalMs)
+                        else -> context.getString(R.string.gemini_test_unverified)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    result = context.getString(R.string.gemini_test_failed)
+                } finally {
+                    testing = false
+                }
+            }
+        },
+    ) { Text(stringResource(if (testing) R.string.gemini_testing else R.string.gemini_test)) }
+    if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodyMedium)
+}

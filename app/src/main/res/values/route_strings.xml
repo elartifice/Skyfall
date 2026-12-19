@@ -1,0 +1,9 @@
+<resources>
+    <string name="pill_route_fast">Fast</string>
+    <string name="pill_route_local">Local</string>
+    <string name="pill_route_cloud">Cloud</string>
+    <string name="pill_route_fast_description">Fast, on this device without a model</string>
+    <string name="pill_route_local_description">Local model on this device</string>
+    <string name="pill_route_gemini_description">Gemini in the cloud</string>
+    <string name="pill_route_cloud_description">Cloud model</string>
+</resources>

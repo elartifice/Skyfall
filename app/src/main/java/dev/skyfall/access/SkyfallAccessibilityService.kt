@@ -15,17 +15,23 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
-import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.core.net.toUri
 import dev.skyfall.SkyfallApp
 import dev.skyfall.core.AgentAction
+import dev.skyfall.core.CalendarDraft
 import dev.skyfall.core.AppHints
 import dev.skyfall.core.Bounds
+import dev.skyfall.core.ChatTargets
+import dev.skyfall.core.WhatsAppComposer
+import dev.skyfall.core.WhatsAppSearch
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.NodeLabels
+import dev.skyfall.core.ManualScreens
 import dev.skyfall.core.NodeRebind
 import dev.skyfall.core.RawNode
 import dev.skyfall.core.ScreenHeader
@@ -47,6 +53,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
     private val gestureHandler = Handler(gestures.looper)
     private var liveKeys = mapOf<Int, AccessibilityNodeInfo>()
     private var connected = false
+    private var manualPackage: String? = null
     private var observedWindow: Int? = null
     private var protectedWindow = false
     private val main = Handler(Looper.getMainLooper())
@@ -99,18 +106,38 @@ class SkyfallAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    private var inspectedNodes = 0
+    private var treeLimited = false
+    private var observedPackage = ""
+
     fun captureScreen(): ScreenSnap {
         val nodes = captureTree()
+        manualPackage?.let { return ScreenSnap(emptyList(), ScreenHeader(packageName = it, manual = true)) }
+        if (observedWindow == null) return ScreenSnap(emptyList(), ScreenHeader(windowUnavailable = true))
         return ScreenSnap(nodes, headerFor(nodes))
     }
 
     fun captureTree(): List<UiNode> {
         releaseLive()
         observedWindow = null
+        inspectedNodes = 0
+        treeLimited = false
+        observedPackage = ""
+        manualPackage = null
         protectedWindow = false
         // Discard cached descendants from before the app transition or cancel window.
         if (Build.VERSION.SDK_INT >= 33) clearCache()
         val root = pickRoot() ?: return emptyList()
+        val pkg = root.packageName.toString()
+        val own = pkg == packageName
+        // Only the debug-only test scenario exposes this native EditText.
+        val testForm = own && (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+            root.findAccessibilityNodeInfosByViewId("$packageName:id/type_target").isNotEmpty()
+        if (ManualScreens.isSystemPrompt(pkg) || own && !testForm) {
+            manualPackage = pkg
+            protectedWindow = true
+            return emptyList()
+        }
         val bag = HashMap<Int, AccessibilityNodeInfo>()
         val raw = try {
             walk(root, bag, depth = 0)
@@ -119,17 +146,32 @@ class SkyfallAccessibilityService : AccessibilityService() {
             bag.clear()
             throw error
         }
-        val nodes = UiTreeCompactor.compact(raw)
+        inspectedNodes = bag.size
+        observedPackage = pkg
+        // Check for truncation separately from the traversal guard. The retained set keeps
+        // the most useful controls and cannot be treated as an exhaustive list.
+        val nodes = UiTreeCompactor.compact(raw, onTrim = { treeLimited = true })
         val used = nodes.map { it.sourceKey }.toSet()
         bag.keys.filter { it !in used }.forEach { key ->
             runCatching { bag.remove(key)?.recycle() }
         }
         observedWindow = root.windowId
         liveKeys = bag
+        if (pkg == "com.whatsapp" && !treeLimited) {
+            val field = WhatsAppComposer.entry(nodes)
+            val handle = field?.let { bag[it.sourceKey] }
+            if (handle != null && !handle.isPassword && !handle.isShowingHintText) {
+                return WhatsAppComposer.capture(nodes, handle.editorState())
+            }
+        }
         return nodes
     }
 
     fun perform(action: AgentAction, nodes: List<UiNode>): ExecResult {
+        if (action is AgentAction.Scroll || action is AgentAction.Back || action is AgentAction.Home) {
+            captureTree()
+            if (manualPackage != null || observedWindow == null) return ExecResult(false, ManualScreens.MESSAGE)
+        }
         val (ready, tree) = if (action is AgentAction.Tap || action is AgentAction.Type) {
             val fresh = captureTree()
             val same = NodeRebind.align(action, nodes, fresh)
@@ -148,6 +190,8 @@ class SkyfallAccessibilityService : AccessibilityService() {
             }
             is AgentAction.OpenApp -> openApp(ready.name)
             is AgentAction.OpenPage -> openPage(ready.page)
+            is AgentAction.SearchMaps -> searchMaps(ready.query)
+            is AgentAction.ComposeEvent -> composeEvent(ready.event)
             is AgentAction.OpenSettings -> openSettings(ready.intentAction)
             is AgentAction.Answer -> ExecResult(ready.text.isNotBlank(), ready.text)
             is AgentAction.Done -> ExecResult(true, "done")
@@ -159,6 +203,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
     }
 
     suspend fun captureJpeg(): ByteArray? = suspendCancellableCoroutine { continuation ->
+        // Earlier Android releases can only capture the entire display, including unrelated apps.
+        if (Build.VERSION.SDK_INT < 34) {
+            continuation.resume(null)
+            return@suspendCancellableCoroutine
+        }
         val root = pickRoot()
         val target = root?.windowId
         val own = root?.packageName?.toString() == packageName
@@ -169,6 +218,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
         }
         val callback = object : TakeScreenshotCallback {
             override fun onSuccess(screenshot: ScreenshotResult) {
+                if (!continuation.isActive || pickRoot()?.windowId != target || protectedWindow) {
+                    screenshot.hardwareBuffer.close()
+                    if (continuation.isActive) continuation.resume(null)
+                    return
+                }
                 val bytes = runCatching { encode(screenshot) }.getOrNull()
                 if (continuation.isActive) continuation.resume(bytes)
             }
@@ -177,19 +231,29 @@ class SkyfallAccessibilityService : AccessibilityService() {
                 if (continuation.isActive) continuation.resume(null)
             }
         }
-        if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(target, mainExecutor, callback)
-        else takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, callback)
+        takeScreenshotOfWindow(target, mainExecutor, callback)
     }
 
     private fun tap(action: AgentAction.Tap, nodes: List<UiNode>): ExecResult {
         val node = nodes.firstOrNull { it.id == action.nodeId }
             ?: return ExecResult(false, "node ${action.nodeId} is not in the tree")
+        if (ManualScreens.manualControl(node)) return ExecResult(false, ManualScreens.MESSAGE)
         val handle = liveKeys[node.sourceKey]
             ?: return ExecResult(false, "node ${action.nodeId} is gone")
         if (!handle.isEnabled || !handle.isVisibleToUser) return ExecResult(false, "That control isn't available.")
+        if (node.packageName == "com.whatsapp" && WriteActionSafeguard.isSubmission(node)) {
+            val editor = WhatsAppComposer.entry(nodes)?.let { liveKeys[it.sourceKey] }
+            if (editor == null || !editor.refresh() || !editor.isVisibleToUser || !editor.isEnabled ||
+                editor.isPassword || editor.isShowingHintText || editor.windowId != node.windowId ||
+                editor.packageName?.toString() != node.packageName ||
+                editor.viewIdResourceName?.substringAfterLast('/') != "entry" ||
+                !WhatsAppComposer.canSend(nodes, editor.editorState())) {
+                return ExecResult(false, "I couldn't verify the WhatsApp draft. Nothing was sent.")
+            }
+        }
         if (node.selected && node.role == "tab") return ExecResult(true, node.label)
         if (clickNode(handle)) return ExecResult(true, node.label)
-        if (node.clickable || WriteActionSafeguard.requiresConfirm(action, nodes)) {
+        if (node.clickable || WriteActionSafeguard.requiresExplicitRequest(action, nodes)) {
             return ExecResult(false, "The app did not accept that tap.")
         }
         // Clock's "ALARM" label is a non-clickable child of the tab.
@@ -199,8 +263,8 @@ class SkyfallAccessibilityService : AccessibilityService() {
             val ancestor = parent
             if (ancestor.isClickable) {
                 val control = nodes.singleOrNull { liveKeys[it.sourceKey] == ancestor }
-                val allowed = control != null && control.enabled && control.clickable &&
-                    !WriteActionSafeguard.requiresConfirm(AgentAction.Tap(control.id), nodes) &&
+                val allowed = control != null && control.enabled && control.clickable && !ManualScreens.manualControl(control) &&
+                    !WriteActionSafeguard.requiresExplicitRequest(AgentAction.Tap(control.id), nodes) &&
                     !WriteActionSafeguard.isPayment(control)
                 val clicked = allowed && ancestor.isVisibleToUser && clickNode(ancestor)
                 runCatching { ancestor.recycle() }
@@ -251,21 +315,61 @@ class SkyfallAccessibilityService : AccessibilityService() {
     private fun clickNode(node: AccessibilityNodeInfo): Boolean =
         runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
 
+    private fun AccessibilityNodeInfo.editorState() = WhatsAppComposer.Editor(
+        text?.toString().orEmpty(), hintText?.toString().orEmpty(), textSelectionStart, textSelectionEnd,
+    )
+
+    private fun stillEmpty(handle: AccessibilityNodeInfo, nodes: List<UiNode>): Boolean {
+        if (handle.isShowingHintText || handle.text.isNullOrEmpty()) return true
+        if (treeLimited || handle.packageName?.toString() != "com.whatsapp" ||
+            handle.viewIdResourceName?.substringAfterLast('/') != "entry") return false
+        val indicator = WhatsAppComposer.emptyIndicator(nodes, handle.editorState()) ?: return false
+        val mic = liveKeys[indicator.sourceKey] ?: return false
+        return mic.refresh() && mic.isVisibleToUser && mic.isEnabled && mic.windowId == handle.windowId &&
+            mic.packageName?.toString() == indicator.packageName &&
+            mic.viewIdResourceName?.substringAfterLast('/') == indicator.resourceId
+    }
+
     private fun type(action: AgentAction.Type, nodes: List<UiNode>): ExecResult {
         val target = nodes.singleOrNull { it.id == action.nodeId && it.editable }
-        val handle = target?.let { liveKeys[it.sourceKey] }
+            ?: return ExecResult(false, "The text field is no longer available.")
+        var handle = liveKeys[target.sourceKey]
             ?: return ExecResult(false, "The text field is no longer available.")
         if (handle.isPassword || !handle.isEnabled || !handle.isVisibleToUser) {
             return ExecResult(false, "I can't write in that field.")
         }
-        if (!handle.isFocused) handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val verifyField = ChatTargets.isEntry(target.packageName, target.resourceId) ||
+            WhatsAppSearch.isSearchInput(target.packageName, target.resourceId)
+        var current = nodes
+        if (!handle.isFocused) {
+            handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            if (verifyField) {
+                // Focus may restore a saved draft or swap the editor. Reacquire its live handle.
+                val fresh = captureTree()
+                current = fresh
+                val rebound = NodeRebind.align(action, nodes, fresh) as? AgentAction.Type
+                    ?: return ExecResult(false, "The chat or draft changed. Nothing was typed.")
+                val field = fresh.singleOrNull { it.id == rebound.nodeId && it.editable }
+                handle = field?.let { liveKeys[it.sourceKey] }
+                    ?: return ExecResult(false, "The text field is no longer available.")
+            }
+        }
+        if (verifyField && (!handle.refresh() || !handle.isFocused || !handle.isEnabled ||
+                !handle.isVisibleToUser || handle.isPassword || handle.windowId != target.windowId ||
+                handle.packageName?.toString() != target.packageName ||
+                handle.viewIdResourceName?.substringAfterLast('/') != target.resourceId.substringAfterLast('/') ||
+                !stillEmpty(handle, current))) {
+            return ExecResult(false, "The chat or draft changed. Nothing was typed.")
+        }
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.text)
         }
         // Never paste again after a delayed response, or type into another focused field.
         val accepted = handle.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (!accepted) return ExecResult(false, "This app didn't accept text in that field.")
-        if (handle.refresh() && handle.text?.toString() == action.text) return ExecResult(true, action.text)
+        val prompt = target.packageName == "com.whatsapp" && target.resourceId == "entry" &&
+            WhatsAppComposer.needsReadback(action.text)
+        if (!prompt && handle.refresh() && handle.text?.toString() == action.text) return ExecResult(true, action.text)
         // The agent rechecks delayed text updates on a fresh tree without blocking the main thread.
         return ExecResult(false, "Waiting for draft readback", pendingReadback = true)
     }
@@ -295,6 +399,35 @@ class SkyfallAccessibilityService : AccessibilityService() {
         return ExecResult(ok, if (ok) action.direction else "scroll failed")
     }
 
+    private fun searchMaps(query: String): ExecResult {
+        val maps = "com.google.android.apps.maps"
+        val intent = Intent(Intent.ACTION_VIEW, ("geo:0,0?q=" + Uri.encode(query)).toUri())
+            .setPackage(maps)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            startActivity(intent)
+            noteOpened(maps)
+            ExecResult(true, "Google Maps")
+        } catch (_: RuntimeException) {
+            ExecResult(false, "I couldn't open Google Maps.")
+        }
+    }
+
+    private fun composeEvent(event: CalendarDraft.Ready): ExecResult {
+        val editor = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.Events.TITLE, event.title)
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.startMillis)
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.endMillis)
+            .putExtra(CalendarContract.Events.EVENT_TIMEZONE, event.zoneId)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            startActivity(editor)
+            ExecResult(true, "Requested a calendar draft. Review it in Calendar before saving.")
+        } catch (_: RuntimeException) {
+            ExecResult(false, "I couldn't open a calendar editor.")
+        }
+    }
+
     private fun openPage(page: AgentAction.Page): ExecResult {
         val intent = when (page) {
             AgentAction.Page.ALARMS -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
@@ -317,8 +450,15 @@ class SkyfallAccessibilityService : AccessibilityService() {
         val contained = matches.singleOrNull {
             query.length >= 3 && it.loadLabel(packageManager).toString().contains(query, ignoreCase = true)
         }
-        val chosen = exactPackage ?: exactLabel ?: contained
-            ?: return ExecResult(false, "no app named $query")
+        val chosen = when {
+            query.equals("WhatsApp", ignoreCase = true) -> matches.firstOrNull { it.activityInfo.packageName == "com.whatsapp" }
+            query.equals("Calendar", ignoreCase = true) -> matches.firstOrNull {
+                it.activityInfo.packageName == "com.google.android.calendar"
+            } ?: exactLabel ?: contained
+            query == "com.google.android.deskclock" -> exactPackage
+            else -> exactPackage ?: exactLabel ?: contained
+        }
+        if (chosen == null) return ExecResult(false, "no app named $query")
         val launch = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             setClassName(chosen.activityInfo.packageName, chosen.activityInfo.name)
@@ -364,7 +504,13 @@ class SkyfallAccessibilityService : AccessibilityService() {
      */
     private fun pickRoot(): AccessibilityNodeInfo? {
         val waitingFor = awaitedPkg()
-        val applications = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val visible = windows
+        if (visible.any { it.type == AccessibilityWindowInfo.TYPE_SYSTEM && it.isFocused }) {
+            manualPackage = "com.android.systemui"
+            protectedWindow = true
+            return null
+        }
+        val applications = visible.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
         val foreground = applications.maxWithOrNull(
             compareBy<AccessibilityWindowInfo>({ it.isFocused }, { it.isActive }, { it.layer }),
         )
@@ -383,10 +529,14 @@ class SkyfallAccessibilityService : AccessibilityService() {
             protectedWindow = true
             return RawNode(key, "Protected", "", "", false, false, false, visible = false)
         }
-        if (info.childCount > 0 && (depth >= 30 || bag.size >= 800)) protectedWindow = true
+        if (info.childCount > 0 && (depth >= 30 || bag.size >= 800)) {
+            protectedWindow = true
+            treeLimited = true
+        }
         if (depth < 30 && bag.size < 800) {
             for (index in 0 until info.childCount) {
                 if (bag.size >= 800) {
+                    treeLimited = true
                     protectedWindow = true
                     break
                 }
@@ -394,11 +544,14 @@ class SkyfallAccessibilityService : AccessibilityService() {
                 children += walk(child, bag, depth + 1)
             }
         }
+        val pkg = info.packageName?.toString().orEmpty()
+        val resource = info.viewIdResourceName?.substringAfterLast('/').orEmpty()
         val (text, description) = NodeLabels.textAndDescription(
             text = if (info.isShowingHintText) "" else info.text?.toString().orEmpty(),
             contentDescription = info.contentDescription?.toString().orEmpty(),
             tooltip = info.tooltipText?.toString().orEmpty(),
             hint = info.hintText?.toString().orEmpty(),
+            preserveInput = ChatTargets.isEntry(pkg, resource) || WhatsAppSearch.isSearchInput(pkg, resource),
         )
         val rect = Rect()
         info.getBoundsInScreen(rect)
@@ -415,19 +568,19 @@ class SkyfallAccessibilityService : AccessibilityService() {
             windowId = info.windowId,
             scrollable = info.isScrollable,
             visible = info.isVisibleToUser,
-            packageName = info.packageName?.toString().orEmpty(),
+            packageName = pkg,
             selected = info.isSelected,
             checked = info.isChecked,
             focused = info.isFocused,
             checkable = info.isCheckable,
             bounds = Bounds(rect.left, rect.top, rect.right, rect.bottom),
-            resourceId = info.viewIdResourceName?.substringAfterLast('/').orEmpty(),
+            resourceId = resource,
             children = children,
         )
     }
 
     private fun headerFor(nodes: List<UiNode>): ScreenHeader {
-        val pkg = nodes.firstOrNull { it.packageName.isNotBlank() }?.packageName.orEmpty()
+        val pkg = observedPackage.ifBlank { nodes.firstOrNull { it.packageName.isNotBlank() }?.packageName.orEmpty() }
         val app = appLabel(pkg)
         val screen = nodes.firstOrNull { it.selected && it.label.isNotBlank() }?.label.orEmpty()
         val keyboard = runCatching { windows }.getOrNull().orEmpty()
@@ -438,6 +591,9 @@ class SkyfallAccessibilityService : AccessibilityService() {
             keyboard = keyboard,
             packageName = pkg,
             hint = AppHints.line(pkg, app),
+            inspectedNodes = inspectedNodes,
+            treeLimited = treeLimited,
+            protectedContent = protectedWindow,
         )
     }
 

@@ -24,14 +24,15 @@ class WriteActionSafeguardTest {
     )
 
     @Test
-    fun typingAlwaysWaits() {
-        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, "hello"), nodes))
-        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, ""), nodes))
+    fun typingSkipsTheTimerButStillRequiresAnExplicitCommand() {
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, "hello"), nodes))
+        assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Type(10, ""), nodes))
+        assertTrue(WriteActionSafeguard.requiresExplicitRequest(AgentAction.Type(10, "hello"), nodes))
     }
 
     @Test
-    fun destructiveLabelsWaitAndOrdinaryTapsDoNot() {
-        listOf(1, 2, 3, 4, 5, 6).forEach { id ->
+    fun onlyOutboundTapsWait() {
+        listOf(1, 5, 6).forEach { id ->
             assertTrue("node $id", WriteActionSafeguard.requiresConfirm(AgentAction.Tap(id), nodes))
         }
         assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(11), nodes))
@@ -40,6 +41,20 @@ class WriteActionSafeguardTest {
         assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(8), nodes))
         assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(9), nodes))
         assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(99), nodes))
+    }
+
+    @Test
+    fun skipsTimerWithoutAuthorizingGuessedActions() {
+        for (id in listOf(2, 3, 4)) {
+            assertFalse(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(id), nodes))
+            assertTrue(WriteActionSafeguard.requiresExplicitRequest(AgentAction.Tap(id), nodes))
+        }
+        assertTrue(WriteActionSafeguard.isPayment(nodes[2]))
+        assertTrue(WriteActionSafeguard.unnamedChange(nodes[1], "tap the second one"))
+        assertFalse(WriteActionSafeguard.unnamedChange(nodes[1], "tap Delete"))
+        assertTrue(WriteActionSafeguard.unnamedChange(nodes[3], "tap OK"))
+        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(1), listOf(node(1, "Confirm upload"))))
+        assertTrue(WriteActionSafeguard.requiresConfirm(AgentAction.Tap(1), listOf(node(1, "Compartir"))))
     }
 
     @Test

@@ -26,10 +26,11 @@ If this fails, a bigger shell will not fix it.
   under 2 seconds, not counting the window-settle wait after `openApp`.
 - Andy runs on the CPU (4 threads, arm64 dotprod and i8mm). A pick below
   the published confidence threshold, or `handoff`, does not touch the screen.
-- Typing and taps labeled Send, Delete, Confirm, Submit or Post wait 5 seconds.
+- Opening chats, preparing drafts and selecting a time happen immediately.
+  Outbound actions such as Send, Submit, Post and reactions wait 5 seconds.
   Cancel aborts the pending action. A changed target or draft stops execution.
   Reject recognized payment controls and model-selected write actions.
-- Use separate countdowns for typing and sending. A request to compose a post
+- A request to compose a post
   ends at the draft. Publishing requires a separate command.
 - Confirm alarm switch state after a change. Leave an already correct alarm alone.
 - Never execute a step returned by the vision provider.
@@ -42,7 +43,7 @@ If this fails, a bigger shell will not fix it.
   take 2 seconds or more on the fast path.
 - The project does not compile the llama.cpp JNI for arm64-v8a.
 - Andy is asked to invent the text of a type or a post.
-- A write action fires with no cancel window.
+- An outbound action fires with no cancel window.
 
 The phone run is the real pass. This repo proves the routing, the safeguard,
 and a clean debug build. Latency numbers come from the on-device benchmark.
@@ -60,6 +61,10 @@ under 2 seconds of action time, excluding deliberate holds. The question must re
 | 4 | Go back | `back()` |
 | 5 | What is on this screen? | Quote visible labels locally. With a saved key, use vision if too few labels are available. |
 
+## Everyday journeys
+
+Also measure [six common phone tasks](docs/critical-user-journeys.md) from outside the target app. Score the first request separately from guided commands. An explicit Google Maps search waits five seconds before handing off the literal query to Maps. Reject chained search commands. Opening an editor or search screen alone cannot prove that the intended result appeared.
+
 ## Architecture
 
 ```
@@ -72,7 +77,7 @@ utterance
                    -> screenshot + HTTP vision model
        else        -> Andy-Select, one scored action, up to 5 steps
        local miss? -> optional navigation hint, no automatic tap
-explicit write? -> 5s pill countdown -> recheck target -> execute unless cancelled
+outbound action? -> 5s pill countdown -> recheck target -> execute unless cancelled
 ```
 
 `ActionModel` scores candidate JSON strings. Another backend implements

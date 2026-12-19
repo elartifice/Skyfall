@@ -27,7 +27,19 @@ object UiTreeCompactor {
 
     private val lists = setOf("RecyclerView", "ListView", "GridView")
 
-    fun compact(root: RawNode?, maxNodes: Int = DEFAULT_MAX_NODES): List<UiNode> {
+    private val composerControls = setOf("voice_note_btn", "send", "send_button", "send_target")
+    private val contactContext = setOf(
+        "community_navigation_header", "community_navigation_communityName",
+        "message_list", "message_text", "conversation_row_name", "msg_from_tv", "group_icon", "group_photo", "contactpicker_row_name",
+        "contact_picker_toolbar", "search_section_header", "search_result_header", "conversations_row_header",
+        "search_result_message", "search_grouped_message_result", "search_loading_row", "search_loading_state",
+        "search_progress", "contactpicker_button_one", "contactpicker_button_two",
+        "conversation_list", "conversations_list", "TabBarButton_Chats", "new_chat_fab",
+        "conversation_row_container", "conversations_row", "contact_row_container",
+        "conversations_row_content", "contactpicker_row_container", "chat_row",
+    )
+
+    fun compact(root: RawNode?, maxNodes: Int = DEFAULT_MAX_NODES, onTrim: () -> Unit = {}): List<UiNode> {
         if (root == null || maxNodes <= 0) return emptyList()
         val enriched = enrich(root)
         val kept = ArrayList<RawNode>()
@@ -37,8 +49,9 @@ object UiTreeCompactor {
                 return
             }
             val label = displayLabel(node)
-            val preserve = node.resourceId.endsWith("contact_name") ||
-                node.resourceId in setOf("conversation_row_name", "msg_from_tv", "group_icon", "group_photo")
+            val preserve = (node.packageName == "com.whatsapp" && node.resourceId in composerControls) ||
+                node.resourceId.endsWith("contact_name") ||
+                node.resourceId in contactContext
             val covered = !preserve && !node.clickable && !node.editable && !node.scrollable &&
                 ancestorLabel != null &&
                 label.isNotBlank() &&
@@ -52,9 +65,10 @@ object UiTreeCompactor {
         visit(enriched, null, inList = false, depth = 0)
         // A long timeline can place the composer after dozens of message rows.
         // Keep actionable controls before trimming passive text, then restore screen order.
+        if (kept.size > maxNodes) onTrim()
         val selected = if (kept.size <= maxNodes) kept else kept.sortedBy {
             when {
-                it.editable || it.focused || it.resourceId.endsWith("contact_name") -> 0
+                it.editable || it.focused || it.resourceId.endsWith("contact_name") || it.resourceId in contactContext -> 0
                 it.checkable || it.selected || it.resourceId.contains("send") -> 1
                 it.clickable -> 2
                 else -> 3

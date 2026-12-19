@@ -96,6 +96,8 @@ sealed class AgentAction {
         is Back -> "back()"
         is OpenApp -> "openApp($name)"
         is OpenPage -> "openPage($name)"
+        is SearchMaps -> "Search Google Maps"
+        is ComposeEvent -> "Prepare a calendar draft"
         is OpenSettings -> "openSettings($intentAction)"
         is Answer -> "answer($text)"
         is Done -> "done"
@@ -110,6 +112,8 @@ sealed class AgentAction {
         is Back -> "back"
         is OpenApp -> "open_app $name"
         is OpenPage -> "open_page $name"
+        is SearchMaps -> "search_maps"
+        is ComposeEvent -> "compose_event"
         is OpenSettings -> "open_settings $intentAction"
         is Answer -> "answer $text"
         is Done -> "done"
@@ -147,6 +151,16 @@ sealed class AgentAction {
         val name = page.title
         override val tool = "openApp"
         override val args = mapOf("name" to name)
+    }
+
+    data class SearchMaps(val query: String) : AgentAction() {
+        override val tool = "openApp"
+        override val args = mapOf("name" to "Google Maps")
+    }
+
+    data class ComposeEvent(val event: CalendarDraft.Ready) : AgentAction() {
+        override val tool = "openApp"
+        override val args = mapOf("name" to "Calendar")
     }
 
     data class OpenSettings(val intentAction: String) : AgentAction() {
@@ -199,6 +213,10 @@ data class StepLog(
     val prompt: String = "",
     val raw: String = "",
     val parsed: String = "",
+    val forReview: Boolean = false,
+    val failure: Failure? = null,
+    val visionUse: VisionUse? = null,
+    val vision: VisionTrace? = null,
 )
 
 data class ScreenHeader(
@@ -207,6 +225,11 @@ data class ScreenHeader(
     val keyboard: Boolean = false,
     val packageName: String = "",
     val hint: String = "",
+    val manual: Boolean = false,
+    val windowUnavailable: Boolean = false,
+    val inspectedNodes: Int = 0,
+    val treeLimited: Boolean = false,
+    val protectedContent: Boolean = false,
 )
 
 data class ScreenSnap(
@@ -229,10 +252,18 @@ data class VisionAnswer(
     val text: String,
     val totalMs: Long,
     val error: String? = null,
+    val failure: Failure? = null,
+    val trace: VisionTrace? = null,
 )
 
 interface DevicePort {
+    suspend fun react(target: MessageReaction.Target): ExecResult = ExecResult(false, "Reaction unavailable")
+    suspend fun findContacts(spoken: String): List<SpokenContacts.Person>? = null
+    suspend fun findOpenContacts(spoken: String): List<SpokenContacts.Person>? = findContacts(spoken)
+    suspend fun currentContact(person: SpokenContacts.Person): Boolean = false
+    suspend fun openProfile(person: SpokenContacts.Person): Boolean = false
     fun captureTree(): List<UiNode>
+    fun wifiAnswer(nodes: List<UiNode>): String = WifiQuestion.answer(nodes, null)
     fun captureScreen(): ScreenSnap = ScreenSnap(captureTree())
     suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult
 }
@@ -259,6 +290,10 @@ object NoVision : VisionFallback {
 }
 
 interface RunSignals {
+    fun intent(kind: CommandKind) {}
+    fun position(index: Int) {}
+    fun localSelection(nodes: Int, candidates: Int) {}
+    fun advice(reason: AdviceDecision) {}
     fun stopped(): Boolean
     suspend fun confirm(action: AgentAction): Boolean
     fun overlay(title: String, subtitle: String, countdownSec: Int?)

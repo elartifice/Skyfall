@@ -8,6 +8,8 @@ data class GithubRelease(
     val versionName: String,
     val apkUrl: String,
     val assetName: String,
+    val sha256: String,
+    val size: Long,
 )
 
 sealed class FetchOutcome {
@@ -34,6 +36,8 @@ object UpdateVersions {
 
 object GithubReleaseParser {
     const val LATEST_URL = "https://api.github.com/repos/elartifice/Skyfall/releases/latest"
+    private const val DOWNLOADS = "https://github.com/elartifice/Skyfall/releases/download"
+    private val digest = Regex("""sha256:([a-fA-F0-9]{64})""")
 
     fun parse(body: String): GithubRelease? {
         val root = try {
@@ -42,7 +46,8 @@ object GithubReleaseParser {
         } catch (_: Exception) {
             null
         } ?: return null
-        val versionCode = versionCodeOf(primitiveString(root.get("tag_name"))) ?: return null
+        val tag = primitiveString(root.get("tag_name")) ?: return null
+        val versionCode = versionCodeOf(tag) ?: return null
         val versionName = primitiveString(root.get("name"))?.trim()?.takeIf { it.isNotEmpty() }
             ?: versionCode.toString()
         val assets = root.get("assets")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
@@ -50,14 +55,20 @@ object GithubReleaseParser {
             if (!asset.isJsonObject) continue
             val obj = asset.asJsonObject
             val name = primitiveString(obj.get("name"))?.trim().orEmpty()
-            if (!name.endsWith(".apk", ignoreCase = true)) continue
+            if (name != "skyfall.apk") continue
             val url = primitiveString(obj.get("browser_download_url"))?.trim().orEmpty()
-            if (!url.startsWith("https://")) continue
+            if (url != "$DOWNLOADS/$tag/$name") continue
+            val sha256 = digest.matchEntire(obj.get("digest")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty())
+                ?.groupValues?.get(1) ?: return null
+            val size = obj.get("size")?.takeIf { it.isJsonPrimitive }?.asString?.toLongOrNull() ?: return null
+            if (size <= 0L) return null
             return GithubRelease(
                 versionCode = versionCode,
                 versionName = versionName,
                 apkUrl = url,
                 assetName = name,
+                sha256 = sha256,
+                size = size,
             )
         }
         return null
@@ -104,7 +115,7 @@ object ReleaseHttp {
 }
 
 object UpdateCheck {
-    const val UNREADABLE = "The latest release has no installable APK."
+    const val UNREADABLE = "GitHub did not provide a verifiable Skyfall update."
     const val UNREACHABLE = "Could not reach GitHub."
 
     fun decide(installedVersionCode: Long, outcome: FetchOutcome): CheckResult = when (outcome) {

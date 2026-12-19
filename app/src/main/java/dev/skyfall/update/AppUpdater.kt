@@ -76,12 +76,17 @@ class AppUpdater(context: Context) {
         }
         job?.cancel()
         val token = generation.incrementAndGet()
+        // Reserve the shared cache path before dispatching to the worker.
+        _state.value = UpdateState.Downloading(UpdateMessages.downloadProgress(0, release.size))
         job = scope.launch(Dispatchers.IO) {
             val apk = UpdatePaths.apkFile(app.cacheDir)
             try {
-                download(release.apkUrl, apk) { message ->
+                download(release, apk) { message ->
                     if (generation.get() == token) _state.value = UpdateState.Downloading(message)
                 }
+                if (generation.get() != token) return@launch
+                _state.value = UpdateState.Downloading(UpdateMessages.VERIFYING)
+                UpdateVerification.verify(app.packageManager, app.packageName, apk, release)
                 if (generation.get() != token) return@launch
                 _state.value = UpdateState.Installing(UpdateMessages.INSTALLING)
                 install(apk)
@@ -150,15 +155,15 @@ class AppUpdater(context: Context) {
         false
     }
 
-    private fun download(url: String, destination: File, onProgress: (String) -> Unit) {
+    private fun download(release: GithubRelease, destination: File, onProgress: (String) -> Unit) {
         destination.parentFile?.mkdirs()
         val partial = File(destination.parentFile, destination.name + ".partial")
         if (partial.exists()) partial.delete()
-        val connection = ReleaseClient.open(url, "application/octet-stream")
+        val connection = ReleaseClient.open(release.apkUrl, "application/octet-stream")
         try {
             val status = connection.responseCode
             if (status !in 200..299) throw IOException("http $status")
-            val total = connection.contentLengthLong
+            val total = release.size
             onProgress(UpdateMessages.downloadProgress(0, total))
             connection.inputStream.use { input ->
                 partial.outputStream().use { output ->
@@ -168,6 +173,7 @@ class AppUpdater(context: Context) {
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
+                        check(readTotal + count <= total) { UpdateMessages.DIGEST_MISMATCH }
                         output.write(buffer, 0, count)
                         readTotal += count
                         val label = UpdateMessages.downloadProgress(readTotal, total)
@@ -197,7 +203,7 @@ class AppUpdater(context: Context) {
             setSize(apk.length())
             setAppPackageName(app.packageName)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
             }
         }
         val sessionId = installer.createSession(params)

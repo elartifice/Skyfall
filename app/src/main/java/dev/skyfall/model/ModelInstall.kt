@@ -35,6 +35,7 @@ object ModelInstall {
 
     sealed class Result {
         data object Installed : Result()
+        data object InvalidChecksum : Result()
         data class TooSmall(val bytes: Long) : Result()
     }
 
@@ -91,33 +92,29 @@ object ModelInstall {
     fun checksumMatches(file: File, expected: String = RoutingConfig.MODEL_SHA256): Boolean =
         file.isFile && sha256(file).equals(expected, ignoreCase = true)
 
-    /**
-     * Move [source] onto [destination] when it passes the size check.
-     * A rejected file is deleted. [destination] is left as it was.
-     */
-    fun place(source: File, destination: File, minBytes: Long = RoutingConfig.MIN_MODEL_BYTES): Result {
+    /** Verify a complete staging file before an atomic rename, preserving an existing installation. */
+    fun place(
+        source: File,
+        destination: File,
+        minBytes: Long = RoutingConfig.MIN_MODEL_BYTES,
+        expectedSha256: String = RoutingConfig.MODEL_SHA256,
+    ): Result {
         val bytes = if (source.isFile) source.length() else 0L
+        val same = source.absoluteFile == destination.absoluteFile
         if (!acceptable(bytes, minBytes)) {
-            if (source.absolutePath != destination.absolutePath) source.delete()
+            if (!same) source.delete()
             return Result.TooSmall(bytes)
         }
-        if (source.absolutePath == destination.absolutePath) return Result.Installed
-        destination.parentFile?.mkdirs()
-        if (destination.exists() && !destination.delete()) {
-            error("Could not replace ${destination.name}")
+        if (!checksumMatches(source, expectedSha256)) {
+            if (!same) source.delete()
+            return Result.InvalidChecksum
         }
-        val moved = source.renameTo(destination)
-        if (!moved) {
-            source.copyTo(destination, overwrite = true)
-            source.delete()
+        if (!same) {
+            destination.parentFile?.mkdirs()
+            // DownloadManager and import both stage next to destination.
+            check(source.renameTo(destination)) { "Could not install the verified model." }
         }
-        val installed = if (destination.isFile) destination.length() else 0L
-        return if (acceptable(installed, minBytes)) {
-            Result.Installed
-        } else {
-            destination.delete()
-            Result.TooSmall(installed)
-        }
+        return Result.Installed
     }
 
     fun copyStream(

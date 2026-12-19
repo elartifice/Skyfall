@@ -12,7 +12,7 @@ object ScreenQuestions {
     private val courtesy = Regex("""^(?:please |por favor |(?:can|could|would) you (?:please )?|puedes )+""")
     private val question = Regex(
         """^(?:what|whats|which|where|why|when|who|how|is|are|does|do (?:i|you|we|they)|describe|read|summari[sz]e|explain|tell me|""" +
-            """qu[eé]|cu[aá]l|cu[aá]nto|d[oó]nde|c[oó]mo|lee|resume|dime)$END""",
+            """(?:de )?qu[eé]|cu[aá]l|cu[aá]nt[ao]s?|d[oó]nde|c[oó]mo|lee|resume|dime)$END""",
     )
     private val overview = Regex(
         """(?:tell me )?(?:(?:what(?:'s|s| is| do (?:you|i) see| can you see)|describe|read|summari[sz]e) """ +
@@ -29,9 +29,13 @@ object ScreenQuestions {
             """what (?:do|can|should) i (?:tap|press|click|open)|what(?:'s| is) (?:the |a )?(?:best )?way to|""" +
             """c[oó]mo (?!se ve$END|se ven$END|es$END|son$END|luce$END)\p{L}+|d[oó]nde (?:puedo|encuentro|debo))$END""",
     )
-    private val visual = Regex(
-        """$START(?:screen|display|screenshot|photos?|pictures?|images?|colou?rs?|icons?|menu|on here|shown here|""" +
-            """pantalla|foto|imagen|icono|menú|aqu[ií])$END""",
+    // A general question about colours, photos or a menu is not permission to send a screenshot.
+    private val visualReference = Regex(
+        """$START(?:(?:on|in|from) (?:(?:my|your|the|this) )?(?:phone )?(?:screen|display)|""" +
+            """(?:this|that|these|those) (?:screen|display|screenshot|photos?|pictures?|images?|icons?|buttons?|menu)|""" +
+            """(?:shown|visible) here|en (?:mi |la |esta )?pantalla|""" +
+            """(?:est[aeo]s?|es[aeo]s?) (?:pantalla|captura|fotos?|imagen|imágenes|iconos?|botón|menú)|""" +
+            """(?:iconos?|imágenes|fotos?) (?:hay |ves )?aqu[ií])$END""",
     )
     private val navigation = Regex(
         """(?:open|show|find|locate|look for|go to|take me to|navigate to|switch to|tap|click|abre|muestra|busca|ve a|toca) """ +
@@ -50,16 +54,19 @@ object ScreenQuestions {
         val text = utterance.lowercase().replace('’', '\'').replace(Regex("""[\s,.:;!?¿¡]+"""), " ").trim()
             .replaceFirst(courtesy, "").removeSuffix(" please").removeSuffix(" por favor")
         return when {
+            // "Resume" can be the Spanish request to summarize. Only an exact control is a command.
+            StopwatchCommands.isControl(utterance) -> Kind.COMMAND
             currentApp.matches(text) -> Kind.APP
             overview.matches(text) -> Kind.OVERVIEW
             howTo.containsMatchIn(text) -> Kind.OTHER_QUESTION
             !question.containsMatchIn(text) -> Kind.COMMAND
-            visual.containsMatchIn(text) -> Kind.VISUAL
+            visualReference.containsMatchIn(text) -> Kind.VISUAL
             else -> Kind.OTHER_QUESTION
         }
     }
 
     fun isQuestion(utterance: String) = kind(utterance) != Kind.COMMAND
+    fun isOverview(utterance: String) = kind(utterance) == Kind.OVERVIEW
 
     fun needsPixels(utterance: String, nodes: List<UiNode>): Boolean = when (kind(utterance)) {
         Kind.VISUAL -> true
@@ -90,21 +97,29 @@ object ScreenQuestions {
         signals: RunSignals,
     ): StepLog? {
         if (signals.stopped() || !vision.navigationAdvice || !vision.configured || isQuestion(clause)) return null
+        signals.advice(AdviceDecision.INELIGIBLE)
         val request = clause.lowercase().trim().trimEnd('.', '?', '!').replaceFirst(courtesy, "")
         if (!navigation.matches(request) || sensitive.containsMatchIn(command) || sensitive.containsMatchIn(request)) return null
         if (snap.header.keyboard || snap.header.packageName == "dev.skyfall" ||
             snap.nodes.any { it.editable || it.packageName == "dev.skyfall" }
-        ) return null
+        ) {
+            signals.advice(AdviceDecision.INPUT_VISIBLE)
+            return null
+        }
         val controls = snap.nodes.filter { it.clickable && it.label.isNotBlank() }
         val unique = controls.groupingBy { it.label.lowercase() }.eachCount()
         val allowed = controls.filter { node ->
             node.enabled && node.role in setOf("button", "tab", "item", "text") && node.label.length <= 48 &&
                 !sensitive.containsMatchIn(node.label) && !sensitive.containsMatchIn(node.contentDescription) &&
                 !sensitive.containsMatchIn(node.resourceId.replace('_', ' ')) &&
-                !WriteActionSafeguard.requiresConfirm(AgentAction.Tap(node.id), snap.nodes) &&
+                !WriteActionSafeguard.requiresExplicitRequest(AgentAction.Tap(node.id), snap.nodes) &&
                 unique[node.label.lowercase()] == 1
         }
-        if (allowed.isEmpty()) return null
+        if (allowed.isEmpty()) {
+            signals.advice(AdviceDecision.NO_VERIFIABLE_CONTROL)
+            return null
+        }
+        signals.advice(AdviceDecision.CAPTURE_REQUESTED)
         val prompt = "Which visible navigation control helps with “$clause”? " +
             "Return only its exact label. Never suggest a change, submission, or purchase. If unsure return NONE."
         signals.overlay("Vision fallback", clause, null)
@@ -118,7 +133,15 @@ object ScreenQuestions {
             else -> null
         }
         val text = if (error == null && control != null) "Try “${control.label}”. No tap made." else ""
-        return answerStep(command, stepIndex, Paths.VLM, text, error, response.totalMs)
+        val failure = when {
+            error == null -> null
+            error == "stopped" -> Failure.CANCELLED
+            response.error != null -> response.failure ?: Failure.INVALID_RESPONSE
+            else -> Failure.UNVERIFIED_HINT
+        }
+        return answerStep(command, stepIndex, Paths.VLM, text, error, response.totalMs).copy(
+            failure = failure, visionUse = VisionUse.NAVIGATION_HINT, vision = response.trace,
+        )
     }
 
     private suspend fun ask(vision: VisionFallback, question: String): VisionAnswer = try {
@@ -127,7 +150,7 @@ object ScreenQuestions {
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        VisionAnswer("", 0, "I couldn’t read the screenshot.")
+        VisionAnswer("", 0, "I couldn’t read the screenshot.", Failure.INVALID_RESPONSE)
     }
 
     private fun answerStep(
@@ -164,11 +187,15 @@ object ScreenQuestions {
         signals: RunSignals,
     ): StepLog {
         val started = System.nanoTime()
+        signals.intent(CommandKind.SCREEN_QUESTION)
         var path = Paths.FAST
         fun result(answer: String = "", error: String? = null, elapsed: Long = 0) =
             answerStep(command, stepIndex, path, answer, error, maxOf(elapsed, (System.nanoTime() - started) / 1_000_000L))
 
         if (signals.stopped()) return result(error = "stopped")
+        if (snap.header.windowUnavailable) {
+            return result(error = "Android hasn’t shared this screen with Skyfall. I can’t read it.")
+        }
         val visible = labels(snap.nodes)
         when (kind(clause)) {
             Kind.APP -> return if (snap.header.app.isNotBlank()) result(snap.header.app)
@@ -180,13 +207,23 @@ object ScreenQuestions {
             else -> return result(error = "I can describe this screen. Try “What’s on my screen?”")
         }
         if (!vision.configured) return result(error = "I need a vision key in Settings to read the image.")
+            .copy(failure = Failure.NO_KEY)
 
         path = Paths.VLM
         signals.overlay("Vision fallback", clause, null)
         val response = ask(vision, clause)
         if (signals.stopped()) return result(error = "stopped", elapsed = response.totalMs)
+            .copy(failure = Failure.CANCELLED, visionUse = VisionUse.SCREEN_QUESTION)
         val text = response.text.trim()
         val error = response.error ?: if (AnswerText.isEcho(text, clause)) "No answer from vision." else null
-        return result(text, error, response.totalMs)
+        return result(text, error, response.totalMs).copy(
+            failure = when {
+                error == null -> null
+                response.error != null -> response.failure ?: Failure.INVALID_RESPONSE
+                else -> Failure.ECHO
+            },
+            visionUse = VisionUse.SCREEN_QUESTION,
+            vision = response.trace,
+        )
     }
 }

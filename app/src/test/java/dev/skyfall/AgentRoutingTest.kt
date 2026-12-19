@@ -118,7 +118,7 @@ class AgentRoutingTest {
     }
 
     @Test
-    fun cancelledTypeDoesNotExecute() = runBlocking {
+    fun typingIsImmediateAndNeverStartsACountdown() = runBlocking {
         var executed = 0
         val port = object : DevicePort {
             override fun captureTree() = listOf(node(1, "Search", editable = true))
@@ -129,14 +129,13 @@ class AgentRoutingTest {
         }
         val signals = object : RunSignals {
             override fun stopped() = false
-            override suspend fun confirm(action: AgentAction) = false
+            override suspend fun confirm(action: AgentAction): Boolean = error("Drafting must be immediate")
             override fun overlay(title: String, subtitle: String, countdownSec: Int?) = Unit
         }
         val steps = SkyfallAgent(port, BoomModel(), NoVision, signals, settle = false)
             .run("type hello in Search")
-        assertEquals(0, executed)
-        assertFalse(steps.single().executed)
-        assertEquals("cancelled", steps.single().detail)
+        assertEquals(1, executed)
+        assertTrue(steps.single().executed)
     }
 
     @Test
@@ -171,6 +170,9 @@ class AgentRoutingTest {
     @Test
     fun voiceLoopStopsOnStopOrParaAndAfterThirtySecondsQuiet() {
         assertTrue(VoiceLoop.isStop("stop"))
+        assertTrue(VoiceLoop.isStop("Please stop listening."))
+        assertTrue(VoiceLoop.isStop("Deja de escuchar"))
+        assertFalse(VoiceLoop.isStop("Type stop listening"))
         assertTrue(VoiceLoop.isStop("Para."))
         assertFalse(VoiceLoop.isStop("stopwatch"))
         assertTrue(VoiceLoop.isSilence(6))
@@ -239,6 +241,8 @@ class AgentRoutingTest {
             is AgentAction.Tap -> ExecResult(true, nodes.first { it.id == action.nodeId }.label)
             is AgentAction.OpenApp -> ExecResult(true, action.name)
             is AgentAction.OpenPage -> ExecResult(true, action.name)
+            is AgentAction.SearchMaps -> ExecResult(true, "Google Maps")
+            is AgentAction.ComposeEvent -> ExecResult(true, "Calendar")
             is AgentAction.OpenSettings -> ExecResult(true, action.intentAction)
             is AgentAction.Scroll -> ExecResult(true, action.direction)
             is AgentAction.Back -> ExecResult(true, "back")

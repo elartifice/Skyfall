@@ -56,7 +56,7 @@ class PixelReplayTest {
         assertEquals("openApp", whatsApp.single().tool)
         assertEquals("WhatsApp", whatsApp.single().args["name"])
 
-        val marc = agent(listOf(chats)).run("open Mark's chat")
+        val marc = agent(listOf(chats, thread)).run("open Mark's chat")
         assertEquals("tap", marc.single().tool)
         assertEquals(idOf(chats, "Marc"), marc.single().args["nodeId"])
 
@@ -303,7 +303,9 @@ class PixelReplayTest {
         scrollable = false,
         packageName = "com.whatsapp",
         children = listOf(
+            label("Marc").copy(packageName = "com.whatsapp", resourceId = "conversation_contact_name"),
             RawNode(
+                resourceId = "entry",
                 className = "android.widget.EditText",
                 text = "",
                 contentDescription = "Message",
@@ -344,6 +346,8 @@ class PixelReplayTest {
         clickable = true,
         editable = false,
         scrollable = false,
+        packageName = "com.whatsapp",
+        resourceId = "contact_row_container",
         children = listOf(label(name), label(preview)),
     )
 

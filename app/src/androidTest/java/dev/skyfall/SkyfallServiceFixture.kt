@@ -12,7 +12,13 @@ import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
 import dev.skyfall.access.OverlayPill
 import dev.skyfall.access.SkyfallAccessibilityService
+import dev.skyfall.core.Paths
+import dev.skyfall.core.StepLog
 import dev.skyfall.runtime.SkyfallRuntime
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 
 /** Keep other services enabled. UiAutomation normally suppresses them, including Skyfall itself. */
@@ -32,7 +38,7 @@ internal fun withSkyfallService(
             val qemu = listOf("ro.kernel.qemu", "ro.boot.qemu").any {
                 device.executeShellCommand("getprop $it").trim() == "1"
             }
-            assumeTrue("Clock tests only run on Android emulators", qemu)
+            assumeTrue("This journey requires an Android emulator", qemu)
         }
 
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -87,4 +93,40 @@ internal fun withSkyfallService(
     } finally {
         config.setUiAutomationFlags(oldFlags)
     }
+}
+
+/** Exercise the normal runtime after transcription. Check the target app separately. */
+internal fun SkyfallRuntime.localCommand(
+    text: String,
+    vararg tools: String,
+    route: String = Paths.FAST,
+): List<StepLog> {
+    val prior = runs.value.firstOrNull()
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { runUtterance(text) }
+    val run = runBlocking {
+        withTimeout(if (route == Paths.ANDY) 90_000 else 15_000) { runs.first { it.isNotEmpty() && it.first() !== prior }.first() }
+    }
+    check(text == run.utterance) { "Unexpected runtime command" }
+    // Keep diagnostics free of screen contents, drafts and answers.
+    val summary = run.steps.map { "${it.path}/${it.tool} ${it.executed} ${it.totalMs}ms" }
+    check(run.steps.isNotEmpty() && run.steps.all { it.path == route && it.executed && it.pass }) {
+        "Command failed. $summary"
+    }
+    if (tools.isNotEmpty()) assertEquals("Unexpected steps", tools.toList(), run.steps.map { it.tool })
+    return run.steps
+}
+
+internal fun SkyfallRuntime.awaitHomeTree() {
+    val launchers = setOf("com.google.android.apps.nexuslauncher", "com.android.launcher3")
+    val deadline = SystemClock.elapsedRealtime() + 5_000
+    var home = false
+    do {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val snap = service?.captureScreen()
+            home = snap != null && snap.header.packageName in launchers && snap.nodes.isNotEmpty()
+        }
+        if (home) return
+        Thread.sleep(100)
+    } while (SystemClock.elapsedRealtime() < deadline)
+    error("Skyfall did not reach the launcher.")
 }

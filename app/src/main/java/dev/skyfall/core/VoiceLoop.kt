@@ -7,15 +7,22 @@ object VoiceLoop {
     /** SpeechRecognizer.ERROR_SPEECH_TIMEOUT and ERROR_NO_MATCH. */
     fun isSilence(errorCode: Int): Boolean = SpeechErrors.isSilence(errorCode)
 
-    fun isStop(utterance: String): Boolean {
-        val word = utterance.trim().lowercase().trimEnd('.', '!', '?', '。')
-        return word in setOf("stop", "para", "cancel", "cancelar", "cancela")
-    }
+    private val punctuation = Regex("""[\s\p{Zs},.?!¡¿…。]+""")
+    private val stopPhrase = Regex(
+        """(?:please )?(?:stop(?: listening| it| that| stop)?|cancel(?: it| that| cancel)?)(?: please)?|""" +
+            """(?:por favor )?(?:para|deja de escuchar|cancelar|cancela(?: eso| esto| cancela)?|canc[eé]lal[oa]|p[áa]ral[oa])(?: por favor)?""",
+    )
+
+    fun isStop(utterance: String): Boolean =
+        stopPhrase.matches(punctuation.replace(utterance.lowercase(), " ").trim())
 
     // A partial "stop" can still become "stopwatch". During a running action
     // only cancellation is accepted, so err on the side of stopping early.
     fun shouldStop(text: String, final: Boolean, running: Boolean): Boolean =
         (final || running) && isStop(text)
+
+    fun retryLocal(error: Int, attempts: Int): Boolean = attempts == 0 &&
+        (error == SpeechErrors.SERVER_DISCONNECTED || error == SpeechErrors.SERVER || error == SpeechErrors.CLIENT)
 
     fun retryDelayMs(failures: Int): Long = 300L shl (failures - 1).coerceIn(0, MAX_ERRORS - 1)
 
