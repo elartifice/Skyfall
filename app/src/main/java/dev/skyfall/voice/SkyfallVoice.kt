@@ -13,7 +13,6 @@ import dev.skyfall.R
 import dev.skyfall.core.ListenNext
 import dev.skyfall.core.SpeechErrors
 import dev.skyfall.core.VoiceLoop
-import java.util.Locale
 
 /**
  * One recognizer at a time, owned on the main thread. A voice command has
@@ -112,7 +111,7 @@ class SkyfallVoice(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, app.resources.configuration.locales[0].toLanguageTag())
             if (onDevice) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         if (onDevice && mode != Mode.INTERRUPT) main.postDelayed(noResponse, START_TIMEOUT_MS)

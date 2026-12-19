@@ -37,20 +37,31 @@ object ChatTargets {
 
     fun match(clause: String, nodes: List<UiNode>): AgentAction.Tap? {
         val phrase = target(clause) ?: return null
-        val rows = rows(nodes)
         val ordinal = position.matchEntire(phrase)?.groupValues?.get(1)?.toIntOrNull()
             ?: positions.indexOfFirst { phrase in it }.takeIf { it >= 0 }?.plus(1)
-        val row = if (ordinal != null) {
-            // Groups still occupy a position. Filtering them out would open the wrong person.
-            rows.getOrNull(ordinal - 1)
-        } else {
-            val name = spoken(phrase)
-            if (name.isBlank()) return null
-            rows.singleOrNull { row ->
-                val title = spoken(row.title)
-                title == name || title.startsWith("$name ")
-            }
-        }
+            ?: return matchName(phrase, nodes)
+        val rows = rows(nodes)
+        // Groups still occupy a position. Filtering them out would open the wrong person.
+        return select(rows.getOrNull(ordinal - 1), rows)
+    }
+
+    /** A dictated recipient is a name only. Never reinterpret it as a position or command. */
+    fun matchName(name: String, nodes: List<UiNode>): AgentAction.Tap? {
+        val rows = rows(nodes)
+        val recipient = spoken(name)
+        if (recipient.isBlank()) return null
+        val row = rows.singleOrNull { hasName(it.title, recipient) }
+        return select(row, rows)
+    }
+
+    internal fun matchesName(name: String, title: String): Boolean = hasName(title, spoken(name))
+
+    private fun hasName(title: String, recipient: String): Boolean {
+        val full = spoken(title)
+        return full == recipient || full.startsWith("$recipient ")
+    }
+
+    private fun select(row: Row?, rows: List<Row>): AgentAction.Tap? {
         if (row == null || !row.selectable) return null
         // A subsequent thread header cannot distinguish two identical contact names.
         if (rows.count { it.title.equals(row.title, true) } != 1) return null
@@ -60,6 +71,31 @@ object ChatTargets {
     /** Return the complete visible title, even when the request contained only a first name. */
     fun titleFor(nodeId: Int, nodes: List<UiNode>): String? =
         rows(nodes).singleOrNull { it.node.id == nodeId && it.selectable }?.title
+
+    internal fun isWhatsApp(pkg: String) = pkg in packages
+
+    internal fun isEntry(pkg: String, resourceId: String) =
+        pkg in packages && resourceId.substringAfterLast('/') == "entry"
+
+    // A parent can keep the same bounds and accessibility label as its child title changes.
+    // Preserve visible order for ordinals and reject newly ambiguous names before tapping.
+    internal fun sameRow(old: UiNode, before: List<UiNode>, fresh: UiNode, after: List<UiNode>): Boolean {
+        val original = rows(before)
+        val row = original.singleOrNull { it.node.id == old.id }
+            ?: return old.resource !in rowIds && old.resource !in nameIds
+        val current = rows(after)
+        val rebound = current.singleOrNull { it.node.id == fresh.id } ?: return false
+        return row.selectable && row.title == rebound.title && select(rebound, current) != null &&
+            original.map { it.title } == current.map { it.title }
+    }
+
+    internal fun sameThread(target: UiNode, before: List<UiNode>, after: List<UiNode>): Boolean {
+        val title = before.singleOrNull { it.resource == "conversation_contact_name" }?.label ?: return false
+        return listOf(before, after).all { nodes ->
+            matchesThread(title, nodes) && nodes.any { it.editable && it.windowId == target.windowId &&
+                it.packageName == target.packageName }
+        }
+    }
 
     /** For a chained write, require the actual thread header and composer in the same app. */
     fun matchesThread(title: String, nodes: List<UiNode>): Boolean {

@@ -1,6 +1,7 @@
 package dev.skyfall.agent
 
 import dev.skyfall.core.AlarmTargets
+import dev.skyfall.core.CalendarDraft
 import dev.skyfall.core.ChatTargets
 import dev.skyfall.core.DraftCommands
 import dev.skyfall.core.ScreenQuestions
@@ -22,9 +23,15 @@ import dev.skyfall.core.StepLog
 import dev.skyfall.core.UiNode
 import dev.skyfall.core.UiTreeCompactor
 import dev.skyfall.core.VisionFallback
+import dev.skyfall.core.WhatsAppDraft
+import dev.skyfall.core.WifiQuestion
 import dev.skyfall.core.WriteActionSafeguard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 class SkyfallAgent(
     private val port: DevicePort,
@@ -37,11 +44,18 @@ class SkyfallAgent(
     suspend fun run(utterance: String): List<StepLog> {
         val command = utterance.trim()
         if (command.isEmpty()) return emptyList()
-        // A Maps query is one literal value. Never turn its contents into executable clauses.
-        val mapsRequest = MapsSearch.isRequest(utterance)
-        val clauses = if (mapsRequest) listOf(command) else FastPath.splitClauses(command)
-        if (!mapsRequest && clauses.any(MapsSearch::isRequest)) {
-            return listOf(failed(command, 1, Paths.FAST, "Please ask for a Maps search by itself."))
+        // Literal drafts and searches must not be interpreted as sequences of commands.
+        val whatsapp = WhatsAppDraft.isRequest(utterance)
+        val event = if (whatsapp) CalendarDraft.Unrelated else CalendarDraft.parse(utterance)
+        val mapsRequest = MapsSearch.isRequest(utterance) && !whatsapp
+        val wifi = WifiQuestion.matches(command)
+        val single = whatsapp || event != CalendarDraft.Unrelated || mapsRequest || wifi
+        val clauses = if (single) listOf(command) else FastPath.splitClauses(command)
+        if (clauses.size > 1 && clauses.any {
+                MapsSearch.isRequest(it) || WhatsAppDraft.isRequest(it) ||
+                    CalendarDraft.parse(it) != CalendarDraft.Unrelated || WifiQuestion.matches(it)
+            }) {
+            return listOf(failed(command, 1, Paths.FAST, "Please ask for that task by itself."))
         }
         val steps = ArrayList<StepLog>()
         var last = ""
@@ -60,7 +74,24 @@ class SkyfallAgent(
                     if (snap.nodes.isNotEmpty() || snap.header.manual) break
                 }
             }
+            if (single && !canLaunch(snap)) {
+                return listOf(failed(command, 1, Paths.FAST, ManualScreens.MESSAGE))
+            }
             if (clauses.size == 1 && canLaunch(snap)) {
+                if (whatsapp) return draftWhatsApp(utterance, snap)
+                if (event is CalendarDraft.Declined) {
+                    return listOf(failed(command, 1, Paths.FAST,
+                        "Name one event for today or tomorrow with a start and end time, including AM or PM."))
+                }
+                if (event is CalendarDraft.Ready) {
+                    if (snap.header.packageName.isBlank()) {
+                        return listOf(failed(command, 1, Paths.FAST, "I couldn't verify the current screen."))
+                    }
+                    return listOf(act(command, 1, Paths.FAST, AgentAction.ComposeEvent(event), snap, Trace()))
+                }
+                if (wifi || WifiQuestion.isWifiSettings(snap.nodes) && ScreenQuestions.isOverview(command)) {
+                    return listOf(act(command, 1, Paths.FAST, AgentAction.Answer(port.wifiAnswer(snap.nodes)), snap, Trace()))
+                }
                 if (mapsRequest) {
                     if (snap.header.packageName.isBlank()) {
                         return listOf(failed(command, 1, Paths.FAST, "I couldn't verify the current screen."))
@@ -113,6 +144,42 @@ class SkyfallAgent(
                 }
             }
         }
+        return steps
+    }
+
+    private suspend fun draftWhatsApp(command: String, initial: ScreenSnap): List<StepLog> {
+        val steps = mutableListOf<StepLog>()
+        fun stop(reason: String) = steps + failed(command, steps.size + 1, Paths.FAST, reason)
+        val request = WhatsAppDraft.parse(command)
+            ?: return stop("Name one person on WhatsApp and dictate a message to review.")
+        var current = initial
+        suspend fun perform(action: AgentAction, recipient: String? = null): Boolean {
+            if (signals.stopped()) return false
+            val result = act(command, steps.size + 1, Paths.FAST, action, current, Trace(), recipient = recipient)
+            steps += result
+            return result.executed && !signals.stopped()
+        }
+        if (current.header.packageName != "com.whatsapp" && current.nodes.none { it.packageName == "com.whatsapp" }) {
+            if (!perform(AgentAction.OpenApp("WhatsApp"))) return steps
+            awaitCheck { request.match(it) != null }
+            if (signals.stopped()) return steps
+            current = port.captureScreen()
+        }
+        val row = request.match(current.nodes)
+        val title = row?.let { ChatTargets.titleFor(it.nodeId, current.nodes) }
+        if (!canLaunch(current) || row == null || title == null) {
+            return stop("Open WhatsApp Chats and name one visible person. Try their full name.")
+        }
+        if (!perform(row)) return steps
+        awaitCheck { ChatTargets.matchesThread(title, it) }
+        if (signals.stopped()) return steps
+        current = port.captureScreen()
+        if (!canLaunch(current) || !ChatTargets.matchesThread(title, current.nodes)) {
+            return stop("I couldn't verify the chat name. Nothing was typed.")
+        }
+        val draft = request.draft(current.nodes)
+            ?: return stop("I need an empty WhatsApp message field. Nothing was typed.")
+        perform(draft, title)
         return steps
     }
 
@@ -359,6 +426,7 @@ class SkyfallAgent(
         clause: String = "",
         ttftMs: Long = 0,
         modelMs: Long = 0,
+        recipient: String? = null,
     ): StepLog {
         val nodes = snap.nodes
         val started = System.nanoTime()
@@ -381,7 +449,15 @@ class SkyfallAgent(
         if (guarded) {
             if (path == Paths.ANDY) return failed(command, stepIndex, path, "Please name the write action explicitly.")
             val preview = when (action) {
-                is AgentAction.Type -> "Type “${action.text}”"
+                is AgentAction.Type -> if (recipient == null) "Type “${action.text}”" else "Draft for $recipient · “${action.text}”"
+                is AgentAction.ComposeEvent -> with(action.event) {
+                    val zone = ZoneId.of(zoneId)
+                    val start = Instant.ofEpochMilli(startMillis).atZone(zone)
+                    val end = Instant.ofEpochMilli(endMillis).atZone(zone)
+                    val date = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+                    val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+                    "Draft “$title” · ${start.format(date)} – ${end.format(time)}"
+                }
                 is AgentAction.SearchMaps -> "Search Google Maps for “${action.query}”"
                 else -> "Tap ${target?.label?.ifBlank { target.resourceId } ?: "button"}"
             }
@@ -404,10 +480,14 @@ class SkyfallAgent(
                 trace,
             )
         }
-        if (action is AgentAction.SearchMaps) {
+        if (action is AgentAction.SearchMaps || action is AgentAction.ComposeEvent) {
             val fresh = port.captureScreen()
             if (!canLaunch(fresh) || fresh.header.packageName != snap.header.packageName) {
-                return failed(command, stepIndex, path, "The screen changed. Search cancelled.")
+                return failed(command, stepIndex, path, "The screen changed. Request cancelled.")
+            }
+            if (action is AgentAction.ComposeEvent &&
+                (action.event.startMillis <= System.currentTimeMillis() || action.event.zoneId != ZoneId.systemDefault().id)) {
+                return failed(command, stepIndex, path, "The time changed. Please ask again.")
             }
         }
         val result = when (action) {
@@ -418,12 +498,16 @@ class SkyfallAgent(
                 port.execute(action, nodes)
             }
         }
-        val checked = if (result.pendingReadback && action is AgentAction.Type) {
+        val checked = if (action is AgentAction.Type && (result.pendingReadback || recipient != null && result.ok)) {
             val expected = nodes.single { it.id == action.nodeId }.copy(inputValue = action.text)
-            if (awaitCheck { sameDraft(expected, it) }) ExecResult(true, action.text)
-            else ExecResult(false, "I couldn't verify the text. Nothing was sent.")
+            if (awaitCheck { sameDraft(expected, it) && (recipient == null || ChatTargets.matchesThread(recipient, it)) }) {
+                ExecResult(true, if (recipient == null) action.text else "Draft ready in WhatsApp. Review before sending.")
+            } else ExecResult(false, "I couldn't verify the text. Nothing was sent.")
         } else result
-        return step(command, stepIndex, path, action, ttftMs, modelMs, started, checked, trace, holdMs)
+        val log = step(command, stepIndex, path, action, ttftMs, modelMs, started, checked, trace, holdMs)
+        return if (log.executed && (recipient != null || action is AgentAction.ComposeEvent)) {
+            log.copy(forReview = true)
+        } else log
     }
 
     private fun step(

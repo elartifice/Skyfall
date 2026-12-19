@@ -200,8 +200,8 @@ private fun EmptyState(onSuggest: (String) -> Unit, modifier: Modifier = Modifie
     val suggestions = listOf(
         stringResource(R.string.suggest_alarm),
         stringResource(R.string.suggest_bluetooth),
-        stringResource(R.string.suggest_screen),
-        stringResource(R.string.suggest_settings),
+        stringResource(R.string.suggest_wifi),
+        stringResource(R.string.suggest_event),
     )
     Column(
         modifier.padding(horizontal = 24.dp),

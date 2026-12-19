@@ -22,10 +22,10 @@
 
     <string name="empty_title">¿Qué quieres que haga Skyfall?</string>
     <string name="empty_body">Escucha y actúa en este teléfono.</string>
-    <string name="suggest_alarm">Pon una alarma a las 7:30</string>
-    <string name="suggest_bluetooth">Activa el Bluetooth</string>
-    <string name="suggest_screen">¿Qué hay en mi pantalla?</string>
-    <string name="suggest_settings">Abre Ajustes</string>
+    <string name="suggest_alarm">Abre las alarmas</string>
+    <string name="suggest_bluetooth">Abre Bluetooth</string>
+    <string name="suggest_wifi">¿Estoy en Wi-Fi?</string>
+    <string name="suggest_event">Crea un evento</string>
     <string name="composer_hint">Pídeselo a Skyfall</string>
     <string name="listening">Escuchando</string>
 
@@ -62,6 +62,16 @@
     <string name="onboard_title_mic">Permite el micrófono</string>
     <string name="onboard_body_mic">Activa la escucha desde el chat o la pastilla. La voz se reconoce en este teléfono salvo que actives el reconocimiento del sistema en Ajustes.</string>
     <string name="system_speech">Permitir reconocimiento de voz del sistema</string>
+    <string name="speech_pack_title">Reconocimiento de voz local · %1$s</string>
+    <string name="speech_pack_checking">Comprobando el paquete de idioma…</string>
+    <string name="speech_pack_ready">El paquete de voz está instalado y listo para usar sin conexión.</string>
+    <string name="speech_pack_available">Descarga el paquete de idioma para reconocer la voz sin conexión. La descarga consume datos.</string>
+    <string name="speech_pack_pending">Android ha puesto la descarga en cola. Vuelve a comprobarlo en un momento.</string>
+    <string name="speech_pack_requested">Descarga solicitada. Vuelve a comprobarlo para confirmar la instalación.</string>
+    <string name="speech_pack_unavailable">Android no ha indicado que haya un paquete de voz sin conexión para este idioma.</string>
+    <string name="speech_pack_error">Android no ha podido confirmar el estado del paquete de voz. Inténtalo de nuevo.</string>
+    <string name="speech_pack_download">Descargar paquete de voz</string>
+    <string name="speech_pack_check">Volver a comprobar</string>
     <string name="system_speech_body">Si el reconocimiento local no está disponible, el servicio de voz de Android puede enviar tu audio a su proveedor para transcribirlo. Cambiar este ajuste detiene la sesión de voz actual.</string>
     <string name="speech_local_unavailable">Instala un paquete de voz o permite el reconocimiento del sistema en los ajustes de Skyfall.</string>
     <string name="speech_unavailable">El reconocimiento de voz no está disponible en este dispositivo.</string>

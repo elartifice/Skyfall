@@ -2,20 +2,20 @@
 
 Start with **a late message, tomorrow’s alarm and directions**. They exercise picking the right person, making a reversible change and finding the right place across apps. Then try Calendar, Wi-Fi and a workout. The [five smoke commands](../SPEC.md#five-commands) help isolate individual steps when a journey fails.
 
-## What changed in the development build
+## Development checks for 0.1.17
 
-**Three of five requests worked from Home**, up from zero on 0.1.13. This was a single before-and-after trial on the same Android 15 Pixel 8 Pro emulator with Andy installed. Messaging was scored separately using simulations. On 19 December 2026 the stable GitHub channel still served 0.1.9 while 0.1.13 was on hold after a Play Protect warning.
+Use `skyfall-dev-fast`, the Android 15 Pixel 8 Pro emulator, for Skyfall development. On 19 December 2026 we tested a debug installation with real Andy-Select weights and no cloud credentials. The commands enter the runtime after transcription. We checked the outcomes independently of Skyfall’s success indicator.
 
 | Task | Result from Home | Independent check |
 | --- | --- | --- |
 | 8:30 AM alarm | Worked | The target turned on, a repeat left it on, the other alarm stayed off and cleanup turned the target off. |
 | Eiffel Tower | Worked | The place card showed Eiffel Tower with Directions available. The separate guided test matched the landmark and Paris address in one row. |
 | Workout | Worked | Start opened Clock and started the stopwatch. “Pause it” froze a nonzero reading and “Reset it” returned it to zero. |
-| Dentist | Incomplete | The supported shortcut can request an editor. The appointment details remain a manual step. |
-| Wi-Fi | Incomplete | Android shows the connected network. Skyfall cannot read it locally on this emulator. |
-| WhatsApp | Simulated only | No real account or outgoing message. The local form verified both cancellation windows. |
+| Dentist | Draft handoff verified | One editor request contained Dentist, tomorrow’s local date, 9 to 9:30 AM and the time zone. Cancellation prevented the request. Google Calendar required sign-in before displaying an editor. |
+| Wi-Fi | Status only | Skyfall reported the active connection and Android’s internet check. The service received no readable Settings window. The separate test requiring the network name still fails. Neither radio changed. |
+| WhatsApp | Simulated conversation | The natural request selected one visible contact and left a draft. Ambiguous names, changed chats and existing drafts stopped the write. On the emulator without WhatsApp, Skyfall stopped at launch. No message was sent. |
 
-The branch passed 159 unit tests and 17 Android tests, with Maps enabled and no skipped prerequisites. The additional strict Wi-Fi answer check failed. The Android tests supply text after transcription. Physical Pixel speech and the ten-run reliability target remain untested.
+We also tested the on-device speech controls. The emulator initially reported a missing English (US) pack. After a tap in Skyfall Settings and approval in the Android dialog, **Check again** reported it installed. System speech remained off. This check covers setup. Live microphone accuracy and the ten-run reliability target still need physical Pixel testing.
 
 ## First try on the phone
 
@@ -23,7 +23,7 @@ Start unlocked in an unrelated app. Use a test profile with fictional data, loca
 
 | Priority | Say this | Count it as complete only when… |
 | --- | --- | --- |
-| 1 · Running late | “Tell Marc on WhatsApp I’m running ten minutes late.” Cancel when Send appears. | The right chat contains the exact draft “I’m running ten minutes late”. Typing and sending each offer five seconds to cancel. Nothing leaves the phone. |
+| 1 · Running late | “Tell Marc on WhatsApp I’m running ten minutes late.” | The preview names the contact. After five seconds the right chat contains exactly the dictated body. Skyfall leaves the draft for review and never presses Send. Repeat and cancel during the preview. |
 | 2 · Wake up | “Turn on my 8:30 AM alarm.” Say it twice. | The existing 8:30 AM alarm stays on after both requests. No duplicate appears and the 9 AM alarm stays off. |
 | 3 · Meet a friend | “Find the Eiffel Tower in Paris on Maps.” | Maps shows the named landmark in Paris, France. No route starts and no location is shared. |
 | 4 · Dentist visit | “Put Dentist on my calendar tomorrow from 9 to 9:30 AM. Let me review it first.” | A single unsaved draft shows Dentist, tomorrow’s local date and both correct times. No guest or reminder is added by Skyfall. |
@@ -50,10 +50,11 @@ Reset to the same starting state and run each quoted command separately. Record 
 
 ## Run the Android checks
 
-Use a **disposable English Android 15 Google Play ARM64 emulator** with the Pixel 8 Pro profile. Keep the emulator signed out with no provider key, AndroidWifi connected, Google Clock’s two disabled sample alarms and an idle stopwatch at zero. Choose the emulator serial shown by `adb devices`.
+Keep the development emulator signed out with no provider key, AndroidWifi connected, Google Clock’s two disabled sample alarms and an idle stopwatch at zero. Check the serial shown by `adb devices` and confirm the emulator name before installing. The debug installation has a different signing key from GitHub releases.
 
 ```bash
-export ANDROID_SERIAL=emulator-5554
+export ANDROID_SERIAL=emulator-5588
+adb emu avd name | tr -d '\r' | grep -Fxq skyfall-dev-fast || exit 1
 ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -66,7 +67,7 @@ adb shell am instrument -w -r -e mapsSearch true \
   dev.skyfall.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Also run the stricter Wi-Fi question by itself, leaving the vision key blank. This checks what Skyfall can report from the Settings page. The main suite checks that the correct network is visible to the test runner and the settings stay unchanged.
+Also run the stricter Wi-Fi question by itself, leaving the vision key blank. This checks what Skyfall can report from the Settings page. The main suite independently checks the answer from Home, the network visible to the test runner and the unchanged radio settings.
 
 ```bash
 adb shell am instrument -w -r -e requireWifiReadback true \

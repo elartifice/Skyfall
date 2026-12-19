@@ -53,8 +53,8 @@ private fun gitRevCount(rev: String): Int? {
 }
 
 // CI passes SKYFALL_VERSION_CODE from `git rev-list --count HEAD` on the built
-// commit (full history). A local build on a feature branch uses origin/main + 1,
-// which is the count of the squash-merge commit on main.
+// commit (full history). Branches also ship updates directly. Never give a local
+// build a lower code than the same commit gets in CI, even when main is behind.
 private fun skyfallVersionCode(): Int {
     val fromEnv = envText("SKYFALL_VERSION_CODE")
     val code = if (fromEnv.isNotEmpty()) {
@@ -62,7 +62,7 @@ private fun skyfallVersionCode(): Int {
     } else {
         val head = gitRevCount("HEAD") ?: error("git rev-list --count HEAD failed")
         val main = gitRevCount("origin/main")
-        if (main != null && head != main) main + 1 else head
+        if (main != null && head != main) maxOf(head, main + 1) else head
     }
     if (code <= 1 || code > 2_100_000_000) error("versionCode $code must be greater than 1")
     return code

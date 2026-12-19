@@ -3,13 +3,28 @@ package dev.skyfall
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.SystemClock
+import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.Settings
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import dev.skyfall.core.WriteActionSafeguard
+import dev.skyfall.runtime.SkyfallRuntime
+import dev.skyfall.ui.MainActivity
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -18,12 +33,96 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class EverydayJourneyTest {
-    /** Check the real outgoing intent without opening an account or writing to a calendar. */
+    private val dentist = "Put Dentist on my calendar tomorrow from 9 to 9:30 AM. Let me review it first."
+
     @Test
-    fun requestsOneNewCalendarEventEditor() = withSkyfallService(emulatorOnly = true) { runtime, device ->
-        device.pressHome()
+    fun requestsOneNewCalendarEventEditor() = withCalendarMonitor { runtime, launches ->
+        runtime.localCommand("Create a new calendar event", "openApp")
+        val editor = launches.single()
+        assertEquals(Intent.ACTION_INSERT, editor.action)
+        assertEquals(CalendarContract.Events.CONTENT_URI, editor.data)
+    }
+
+    @Test
+    fun preparesOneDentistDraftForReviewFromHome() = withCalendarMonitor { runtime, launches ->
+        val zone = ZoneId.systemDefault()
+        val tomorrow = LocalDate.now(zone).plusDays(1)
+        val started = SystemClock.elapsedRealtime()
+        runtime.localCommand(dentist, "openApp")
+        assertTrue("The review window ended early", SystemClock.elapsedRealtime() - started >= WriteActionSafeguard.HOLD_MS)
+
+        val editor = launches.single()
+        assertEquals(Intent.ACTION_INSERT, editor.action)
+        assertEquals(CalendarContract.Events.CONTENT_URI, editor.data)
+        assertEquals("Dentist", editor.getStringExtra(CalendarContract.Events.TITLE))
+        fun expected(minute: Int) = tomorrow.atTime(9, minute).atZone(zone).toInstant().toEpochMilli()
+        assertEquals(expected(0), editor.getLongExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, -1))
+        assertEquals(expected(30), editor.getLongExtra(CalendarContract.EXTRA_EVENT_END_TIME, -1))
+        assertEquals(zone.id, editor.getStringExtra(CalendarContract.Events.EVENT_TIMEZONE))
+        val allowed = setOf(
+            CalendarContract.Events.TITLE, CalendarContract.EXTRA_EVENT_BEGIN_TIME,
+            CalendarContract.EXTRA_EVENT_END_TIME, CalendarContract.Events.EVENT_TIMEZONE,
+        )
+        assertTrue("Only title, date and time belong in the draft", editor.extras?.keySet() == allowed)
+    }
+
+    @Test
+    fun cancellingDentistPreviewNeverOpensCalendar() = withCalendarMonitor { runtime, launches ->
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val launches = mutableListOf<Intent>()
+        val prior = runtime.runs.value.firstOrNull()
+        instrumentation.runOnMainSync { runtime.runUtterance(dentist) }
+        val result = runBlocking {
+            withTimeout(10_000) {
+                val preview = runtime.overlay.first { it.visible && it.busy && it.countdownSec != null }
+                assertTrue("The preview should identify the event", preview.subtitle.contains("Dentist"))
+                assertTrue("Calendar opened before approval", launches.isEmpty())
+                instrumentation.runOnMainSync { runtime.requestStop() }
+                runtime.runs.first { it.isNotEmpty() && it.first() !== prior }.first()
+            }
+        }
+        check(result.utterance == dentist) { "Unexpected command" }
+        val step = result.steps.single()
+        assertTrue("The cancelled draft must not execute", !step.executed)
+        assertEquals("cancelled", step.detail)
+        assertTrue("Cancellation opened an activity", launches.isEmpty())
+    }
+
+    @Test
+    fun localizedSuggestionsRunFromSkyfallItself() = withSkyfallService(emulatorOnly = true) { runtime, device ->
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        ActivityScenario.launch(MainActivity::class.java).use {
+            assertTrue(device.wait(Until.hasObject(By.pkg(context.packageName)), 5_000))
+            monitorLaunches(runtime) { launches ->
+                for (locale in listOf(Locale.US, Locale.forLanguageTag("es-ES"))) {
+                    val config = Configuration(context.resources.configuration).apply { setLocale(locale) }
+                    val localized = context.createConfigurationContext(config)
+                    val before = launches.size
+                    runtime.localCommand(localized.getString(R.string.suggest_alarm), "openApp")
+                    runtime.localCommand(localized.getString(R.string.suggest_bluetooth), "openSettings")
+                    runtime.localCommand(localized.getString(R.string.suggest_wifi), "answer")
+                    runtime.localCommand(localized.getString(R.string.suggest_event), "openApp")
+                    assertEquals(
+                        listOf(AlarmClock.ACTION_SHOW_ALARMS, Settings.ACTION_BLUETOOTH_SETTINGS, Intent.ACTION_INSERT),
+                        launches.drop(before).map { it.action },
+                    )
+                    assertEquals(CalendarContract.Events.CONTENT_URI, launches.last().data)
+                }
+            }
+        }
+    }
+
+    private fun withCalendarMonitor(
+        test: (SkyfallRuntime, List<Intent>) -> Unit,
+    ) = withSkyfallService(emulatorOnly = true) { runtime, device ->
+        device.pressHome()
+        runtime.awaitHomeTree()
+        monitorLaunches(runtime) { launches -> test(runtime, launches) }
+    }
+
+    /** Capture and block every launch so neither a real account nor a calendar write is needed. */
+    private fun monitorLaunches(runtime: SkyfallRuntime, test: (List<Intent>) -> Unit) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val launches = CopyOnWriteArrayList<Intent>()
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult {
                 launches += intent
@@ -32,12 +131,44 @@ class EverydayJourneyTest {
         }
         instrumentation.addMonitor(monitor)
         try {
-            runtime.localCommand("Create a new calendar event", "openApp")
-            val editor = launches.single()
-            assertEquals(Intent.ACTION_INSERT, editor.action)
-            assertEquals(CalendarContract.Events.CONTENT_URI, editor.data)
+            test(launches)
         } finally {
+            if (runtime.busy.value) instrumentation.runOnMainSync { runtime.requestStop() }
             instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
+    fun checkWifiFromHomeWithoutInventingAName() = withSkyfallService(emulatorOnly = true) { runtime, device ->
+        device.pressHome()
+        runtime.awaitHomeTree()
+        fun setting(name: String) = device.executeShellCommand("settings get global $name").trim()
+        fun connected() = device.executeShellCommand("cmd wifi status").lineSequence()
+            .any { it.trim() == "Wifi is connected to \"AndroidWifi\"" }
+        val mobile = setting("mobile_data")
+        assumeTrue("Requires the emulator's default Wi-Fi connection", setting("wifi_on") == "1" && connected())
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
+        val network = requireNotNull(manager.activeNetwork) { "Missing default network" }
+        val caps = requireNotNull(manager.getNetworkCapabilities(network))
+        assertTrue("Expected Wi-Fi as the default transport", caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+        try {
+            val step = runtime.localCommand("Which Wi-Fi network am I connected to?", "answer").single()
+            val status = when {
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) -> "This connection may need sign-in."
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> "Android verified internet access."
+                else -> "Android hasn't confirmed internet access."
+            }
+            // Only the test runner knows the SSID. Exact match rejects guessed names and unrelated labels.
+            val expected = "You're connected to Wi-Fi. I can't see the Wi-Fi network name. Check Wi-Fi settings. $status"
+            assertTrue("Expected a local Wi-Fi status with the name withheld", step.args["text"] == expected)
+            runtime.awaitHomeTree()
+        } finally {
+            assertTrue("The default network changed", manager.activeNetwork == network)
+            assertEquals("1", setting("wifi_on"))
+            assertTrue("The Wi-Fi association changed", connected())
+            assertEquals("Mobile data changed", mobile, setting("mobile_data"))
         }
     }
 

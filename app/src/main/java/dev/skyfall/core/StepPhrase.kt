@@ -24,6 +24,7 @@ object StepPhrase {
             "stopped" -> StepCopy.Stopped
             else -> StepCopy.Failed
         }
+        if (step.forReview && detail.isNotEmpty()) return StepCopy.Answer(detail)
         return when (step.tool) {
             "openApp" -> {
                 val name = detail.ifBlank { step.args["name"].orEmpty() }

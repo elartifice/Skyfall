@@ -97,6 +97,7 @@ sealed class AgentAction {
         is OpenApp -> "openApp($name)"
         is OpenPage -> "openPage($name)"
         is SearchMaps -> "Search Google Maps"
+        is ComposeEvent -> "Prepare a calendar draft"
         is OpenSettings -> "openSettings($intentAction)"
         is Answer -> "answer($text)"
         is Done -> "done"
@@ -112,6 +113,7 @@ sealed class AgentAction {
         is OpenApp -> "open_app $name"
         is OpenPage -> "open_page $name"
         is SearchMaps -> "search_maps"
+        is ComposeEvent -> "compose_event"
         is OpenSettings -> "open_settings $intentAction"
         is Answer -> "answer $text"
         is Done -> "done"
@@ -154,6 +156,11 @@ sealed class AgentAction {
     data class SearchMaps(val query: String) : AgentAction() {
         override val tool = "openApp"
         override val args = mapOf("name" to "Google Maps")
+    }
+
+    data class ComposeEvent(val event: CalendarDraft.Ready) : AgentAction() {
+        override val tool = "openApp"
+        override val args = mapOf("name" to "Calendar")
     }
 
     data class OpenSettings(val intentAction: String) : AgentAction() {
@@ -206,6 +213,7 @@ data class StepLog(
     val prompt: String = "",
     val raw: String = "",
     val parsed: String = "",
+    val forReview: Boolean = false,
 )
 
 data class ScreenHeader(
@@ -215,6 +223,7 @@ data class ScreenHeader(
     val packageName: String = "",
     val hint: String = "",
     val manual: Boolean = false,
+    val windowUnavailable: Boolean = false,
 )
 
 data class ScreenSnap(
@@ -241,6 +250,7 @@ data class VisionAnswer(
 
 interface DevicePort {
     fun captureTree(): List<UiNode>
+    fun wifiAnswer(nodes: List<UiNode>): String = WifiQuestion.answer(nodes, null)
     fun captureScreen(): ScreenSnap = ScreenSnap(captureTree())
     suspend fun execute(action: AgentAction, nodes: List<UiNode>): ExecResult
 }

@@ -66,6 +66,7 @@ object ScreenQuestions {
     }
 
     fun isQuestion(utterance: String) = kind(utterance) != Kind.COMMAND
+    fun isOverview(utterance: String) = kind(utterance) == Kind.OVERVIEW
 
     fun needsPixels(utterance: String, nodes: List<UiNode>): Boolean = when (kind(utterance)) {
         Kind.VISUAL -> true
@@ -175,6 +176,9 @@ object ScreenQuestions {
             answerStep(command, stepIndex, path, answer, error, maxOf(elapsed, (System.nanoTime() - started) / 1_000_000L))
 
         if (signals.stopped()) return result(error = "stopped")
+        if (snap.header.windowUnavailable) {
+            return result(error = "Android hasn’t shared this screen with Skyfall. I can’t read it.")
+        }
         val visible = labels(snap.nodes)
         when (kind(clause)) {
             Kind.APP -> return if (snap.header.app.isNotBlank()) result(snap.header.app)

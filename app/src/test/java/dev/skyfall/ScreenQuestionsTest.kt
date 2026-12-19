@@ -35,6 +35,18 @@ class ScreenQuestionsTest {
     )
 
     @Test
+    fun hiddenWindowsNeverSuggestAVisionKeyOrAttemptCapture() = runBlocking {
+        val hidden = ScreenSnap(emptyList(), ScreenHeader(windowUnavailable = true))
+        for (vision in listOf(RecordingVision(), NoVision)) {
+            val step = ScreenQuestions.answer("read", "What's on my screen?", hidden, 1, vision, signals)
+            assertFalse(step.executed)
+            assertEquals(Paths.FAST, step.path)
+            assertTrue(step.detail.contains("Android"))
+            assertFalse(step.detail.contains("key"))
+        }
+    }
+
+    @Test
     fun spokenOverviewsQuoteActualLabelsAndSkipEditableValues() = runBlocking {
         val vision = RecordingVision()
         for (phrase in listOf(

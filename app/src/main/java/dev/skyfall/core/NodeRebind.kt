@@ -17,6 +17,12 @@ object NodeRebind {
             if (old.resourceId == "onoff" && alarmRows(before) != alarmRows(after)) return null
         }
         if (WriteActionSafeguard.requiresConfirm(action, before) && context(before) != context(after)) return null
+        if (ChatTargets.isWhatsApp(old.packageName)) {
+            val entry = action is AgentAction.Type && ChatTargets.isEntry(old.packageName, old.resourceId)
+            if (entry && old.inputValue.isNotEmpty()) return null
+            val send = action is AgentAction.Tap && WriteActionSafeguard.isSubmission(old)
+            if ((entry || send) && !ChatTargets.sameThread(old, before, after)) return null
+        }
         val matches = after.filter {
             it.enabled && it.packageName == old.packageName && it.windowId == old.windowId &&
                 it.resourceId == old.resourceId && it.className == old.className &&
@@ -28,6 +34,8 @@ object NodeRebind {
             ?: matches.singleOrNull { !old.bounds.isEmpty && it.bounds == old.bounds }
             ?: return null
         if (old.label.isBlank() && old.resourceId.isBlank() && old.bounds != node.bounds) return null
+        if (action is AgentAction.Tap && ChatTargets.isWhatsApp(old.packageName) &&
+            !ChatTargets.sameRow(old, before, node, after)) return null
         return when (action) {
             is AgentAction.Type -> action.copy(nodeId = node.id)
             is AgentAction.Tap -> action.copy(nodeId = node.id)

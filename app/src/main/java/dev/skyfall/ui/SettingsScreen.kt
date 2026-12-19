@@ -1,5 +1,7 @@
 package dev.skyfall.ui
 
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,12 +23,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -39,6 +45,9 @@ import dev.skyfall.core.CommandRun
 import dev.skyfall.model.ModelStatus
 import dev.skyfall.model.ModelTransfer
 import dev.skyfall.prefs.SkyfallPrefs
+import dev.skyfall.voice.OfflineSpeechPack
+import dev.skyfall.voice.OfflineSpeechPack.Status
+import kotlinx.coroutines.launch
 
 data class VisionDraft(
     val provider: String,
@@ -108,6 +117,7 @@ fun SettingsScreen(
             Button(onClick = onAccess, shape = RoundedCornerShape(14.dp)) {
                 Text(stringResource(if (accessOn) R.string.accessibility_settings else R.string.turn_on_skyfall))
             }
+            if (Build.VERSION.SDK_INT >= 33) SpeechPackControls()
             Row(
                 modifier = Modifier.fillMaxWidth().toggleable(
                     value = allowSystemSpeech,
@@ -217,6 +227,32 @@ fun SettingsScreen(
         if (note.isNotBlank()) {
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@RequiresApi(33)
+@Composable
+private fun SpeechPackControls() {
+    val context = LocalContext.current.applicationContext
+    val language = LocalConfiguration.current.locales[0].toLanguageTag()
+    var status by remember(language) { mutableStateOf(Status.CHECKING) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(language) { status = OfflineSpeechPack.check(context, language) }
+    fun refresh(download: Boolean) {
+        if (status == Status.CHECKING || download && status != Status.AVAILABLE) return
+        status = Status.CHECKING
+        scope.launch { status = OfflineSpeechPack.check(context, language, download) }
+    }
+
+    Text(stringResource(R.string.speech_pack_title, language), style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(status.message), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (status == Status.AVAILABLE) {
+        Button(onClick = { refresh(download = true) }, shape = RoundedCornerShape(14.dp)) {
+            Text(stringResource(R.string.speech_pack_download))
+        }
+    }
+    OutlinedButton(onClick = { refresh(download = false) }, enabled = status != Status.CHECKING, shape = RoundedCornerShape(14.dp)) {
+        Text(stringResource(R.string.speech_pack_check))
     }
 }
 

@@ -22,10 +22,10 @@
 
     <string name="empty_title">What should Skyfall do?</string>
     <string name="empty_body">It listens and acts on this phone.</string>
-    <string name="suggest_alarm">Set an alarm for 7:30</string>
-    <string name="suggest_bluetooth">Turn on Bluetooth</string>
-    <string name="suggest_screen">What\'s on my screen?</string>
-    <string name="suggest_settings">Open Settings</string>
+    <string name="suggest_alarm">Open alarm clock</string>
+    <string name="suggest_bluetooth">Open Bluetooth</string>
+    <string name="suggest_wifi">Am I on Wi-Fi?</string>
+    <string name="suggest_event">Create an event</string>
     <string name="composer_hint">Ask Skyfall</string>
     <string name="listening">Listening</string>
 
@@ -62,6 +62,16 @@
     <string name="onboard_title_mic">Allow the microphone</string>
     <string name="onboard_body_mic">Start listening from chat or the pill. Speech recognition runs on this phone unless you enable system speech in Settings.</string>
     <string name="system_speech">Allow system speech</string>
+    <string name="speech_pack_title">On-device speech · %1$s</string>
+    <string name="speech_pack_checking">Checking the language pack…</string>
+    <string name="speech_pack_ready">The speech pack is installed and ready for offline use.</string>
+    <string name="speech_pack_available">Download the language pack to recognize speech offline. The download uses data.</string>
+    <string name="speech_pack_pending">Android has queued the download. Check again in a moment.</string>
+    <string name="speech_pack_requested">Download requested. Check again to confirm installation.</string>
+    <string name="speech_pack_unavailable">Android didn’t report an offline speech pack for this language.</string>
+    <string name="speech_pack_error">Android couldn’t confirm the speech pack status. Try again.</string>
+    <string name="speech_pack_download">Download speech pack</string>
+    <string name="speech_pack_check">Check again</string>
     <string name="system_speech_body">If on-device recognition is unavailable, Android’s speech service may send your audio to its provider for transcription. Changing this setting stops the current voice session.</string>
     <string name="speech_local_unavailable">Install a speech language pack or allow system speech in Skyfall settings.</string>
     <string name="speech_unavailable">Speech recognition is unavailable on this device.</string>

@@ -23,6 +23,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.skyfall.access.OverlayPill
 import dev.skyfall.access.SkyfallAccessibilityService
+import dev.skyfall.access.WifiStatus
 import dev.skyfall.agent.SkyfallAgent
 import dev.skyfall.core.AgentAction
 import dev.skyfall.core.CommandRun
@@ -483,6 +484,7 @@ class SkyfallRuntime(context: Context) {
         }
         val detail = when {
             answer -> step.args["text"].orEmpty().ifBlank { step.detail }
+            step.forReview -> step.detail
             !step.executed -> step.detail
             else -> ""
         }
@@ -490,6 +492,7 @@ class SkyfallRuntime(context: Context) {
         feedback = scope.launch {
             delay(when {
                 answer -> 10_000L
+                step.forReview -> 5_000L
                 !step.executed -> 4_000L
                 else -> 1_500L
             })
@@ -665,6 +668,8 @@ class SkyfallRuntime(context: Context) {
     )
 
     private inner class DeviceBridge : DevicePort {
+        override fun wifiAnswer(nodes: List<UiNode>) = WifiStatus.answer(app, nodes)
+
         override fun captureTree(): List<UiNode> =
             if (commandStopped()) emptyList() else service?.captureTree().orEmpty()
 

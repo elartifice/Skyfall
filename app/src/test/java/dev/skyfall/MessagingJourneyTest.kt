@@ -8,6 +8,39 @@ import org.junit.Test
 
 /** Only executing a control advances these synthetic screens. Captures can repeat freely. */
 class MessagingJourneyTest {
+    @Test fun naturalWhatsAppRequestIgnoresPreviewMentionsAndLeavesTheExactDraft() = runBlocking {
+        for ((words, body) in listOf(
+            "Tell Marc on WhatsApp I’m running ten minutes late." to "I’m running ten minutes late.",
+            "Message Mark on WhatsApp See you at 5,  then wait in the search field!" to
+                "See you at 5,  then wait in the search field!",
+        )) {
+            val phone = WhatsApp()
+            val steps = phone.agent.run(words)
+            assertEquals(listOf("openApp", "tap", "type"), steps.map { it.tool })
+            assertTrue(steps.all { it.executed && it.path == Paths.FAST })
+            assertEquals("Marc Example", phone.recipient)
+            assertEquals(listOf(AgentAction.Type(6, body)), phone.holds)
+            assertEquals(body, phone.draft)
+            assertTrue(steps.last().forReview)
+            assertEquals(StepCopy.Answer("Draft ready in WhatsApp. Review before sending."), StepPhrase.of(steps.last()))
+            assertTrue(phone.outbox.isEmpty())
+        }
+    }
+
+    @Test fun naturalWhatsAppRequestRefusesAmbiguousNamesAndSendChains() = runBlocking {
+        for (words in listOf(
+            "Tell Marc on WhatsApp I’m running ten minutes late.",
+            "Message Marc Example on WhatsApp hello and send it",
+        )) {
+            val phone = WhatsApp(firstName = "Mark Winter")
+            assertFalse(phone.agent.run(words).last().executed)
+            assertNull(phone.recipient)
+            assertTrue(phone.holds.isEmpty())
+            assertEquals("", phone.draft)
+            assertTrue(phone.outbox.isEmpty())
+        }
+    }
+
     @Test fun opensTheNamedRecipientAndSendsExactlyWhatWasDictatedOnce() = runBlocking {
         val phone = WhatsApp()
         val steps = phone.agent.run(

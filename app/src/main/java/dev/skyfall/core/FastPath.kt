@@ -75,6 +75,12 @@ object FastPath {
         val collapsed = collapse(utterance).trimEnd('.', '!', '?').trim()
         if (collapsed.isEmpty() || isScreenQuestion(collapsed)) return null
 
+        when (collapsed.lowercase()) {
+            "abre las alarmas" -> return AgentAction.OpenPage(AgentAction.Page.ALARMS)
+            "abre bluetooth" -> return AgentAction.OpenSettings(SettingsIntents.BLUETOOTH)
+            "crea un evento" -> return AgentAction.OpenPage(AgentAction.Page.EVENT)
+        }
+
         if (backPattern.matches(collapsed)) return AgentAction.Back
         if (StopwatchCommands.isControl(collapsed)) return StopwatchCommands.match(collapsed, nodes)
         if (AlarmTargets.isRequest(collapsed)) return AlarmTargets.match(collapsed, nodes)

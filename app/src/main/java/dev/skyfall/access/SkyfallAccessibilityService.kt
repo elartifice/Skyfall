@@ -19,8 +19,10 @@ import android.provider.CalendarContract
 import android.os.Build
 import android.graphics.Rect
 import dev.skyfall.core.AgentAction
+import dev.skyfall.core.CalendarDraft
 import dev.skyfall.core.AppHints
 import dev.skyfall.core.Bounds
+import dev.skyfall.core.ChatTargets
 import dev.skyfall.core.ExecResult
 import dev.skyfall.core.NodeLabels
 import dev.skyfall.core.ManualScreens
@@ -95,6 +97,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
     fun captureScreen(): ScreenSnap {
         val nodes = captureTree()
         manualPackage?.let { return ScreenSnap(emptyList(), ScreenHeader(packageName = it, manual = true)) }
+        if (observedWindow == null) return ScreenSnap(emptyList(), ScreenHeader(windowUnavailable = true))
         return ScreenSnap(nodes, headerFor(nodes))
     }
 
@@ -158,6 +161,7 @@ class SkyfallAccessibilityService : AccessibilityService() {
             is AgentAction.OpenApp -> openApp(ready.name)
             is AgentAction.OpenPage -> openPage(ready.page)
             is AgentAction.SearchMaps -> searchMaps(ready.query)
+            is AgentAction.ComposeEvent -> composeEvent(ready.event)
             is AgentAction.OpenSettings -> openSettings(ready.intentAction)
             is AgentAction.Answer -> ExecResult(ready.text.isNotBlank(), ready.text)
             is AgentAction.Done -> ExecResult(true, "done")
@@ -237,12 +241,32 @@ class SkyfallAccessibilityService : AccessibilityService() {
 
     private fun type(action: AgentAction.Type, nodes: List<UiNode>): ExecResult {
         val target = nodes.singleOrNull { it.id == action.nodeId && it.editable }
-        val handle = target?.let { liveKeys[it.sourceKey] }
+            ?: return ExecResult(false, "The text field is no longer available.")
+        var handle = liveKeys[target.sourceKey]
             ?: return ExecResult(false, "The text field is no longer available.")
         if (handle.isPassword || !handle.isEnabled || !handle.isVisibleToUser) {
             return ExecResult(false, "I can't write in that field.")
         }
-        if (!handle.isFocused) handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val composer = ChatTargets.isEntry(target.packageName, target.resourceId)
+        if (!handle.isFocused) {
+            handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            if (composer) {
+                // Focus may restore a saved draft or swap the editor. Reacquire its live handle.
+                val fresh = captureTree()
+                val rebound = NodeRebind.align(action, nodes, fresh) as? AgentAction.Type
+                    ?: return ExecResult(false, "The chat or draft changed. Nothing was typed.")
+                val field = fresh.singleOrNull { it.id == rebound.nodeId && it.editable }
+                handle = field?.let { liveKeys[it.sourceKey] }
+                    ?: return ExecResult(false, "The text field is no longer available.")
+            }
+        }
+        if (composer && (!handle.refresh() || !handle.isFocused || !handle.isEnabled ||
+                !handle.isVisibleToUser || handle.isPassword || handle.windowId != target.windowId ||
+                handle.packageName?.toString() != target.packageName ||
+                handle.viewIdResourceName?.substringAfterLast('/') != "entry" ||
+                (!handle.isShowingHintText && !handle.text.isNullOrEmpty()))) {
+            return ExecResult(false, "The chat or draft changed. Nothing was typed.")
+        }
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.text)
         }
@@ -293,6 +317,21 @@ class SkyfallAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun composeEvent(event: CalendarDraft.Ready): ExecResult {
+        val editor = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.Events.TITLE, event.title)
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.startMillis)
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.endMillis)
+            .putExtra(CalendarContract.Events.EVENT_TIMEZONE, event.zoneId)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            startActivity(editor)
+            ExecResult(true, "Requested a calendar draft. Review it in Calendar before saving.")
+        } catch (_: RuntimeException) {
+            ExecResult(false, "I couldn't open a calendar editor.")
+        }
+    }
+
     private fun openPage(page: AgentAction.Page): ExecResult {
         val intent = when (page) {
             AgentAction.Page.ALARMS -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
@@ -315,7 +354,11 @@ class SkyfallAccessibilityService : AccessibilityService() {
         val contained = matches.singleOrNull {
             query.length >= 3 && it.loadLabel(packageManager).toString().contains(query, ignoreCase = true)
         }
-        val chosen = if (query == "com.google.android.deskclock") exactPackage else exactPackage ?: exactLabel ?: contained
+        val chosen = when {
+            query.equals("WhatsApp", ignoreCase = true) -> matches.firstOrNull { it.activityInfo.packageName == "com.whatsapp" }
+            query == "com.google.android.deskclock" -> exactPackage
+            else -> exactPackage ?: exactLabel ?: contained
+        }
         if (chosen == null) return ExecResult(false, "no app named $query")
         val launch = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -398,11 +441,14 @@ class SkyfallAccessibilityService : AccessibilityService() {
                 children += walk(child, bag, depth + 1)
             }
         }
+        val pkg = info.packageName?.toString().orEmpty()
+        val resource = info.viewIdResourceName?.substringAfterLast('/').orEmpty()
         val (text, description) = NodeLabels.textAndDescription(
             text = if (info.isShowingHintText) "" else info.text?.toString().orEmpty(),
             contentDescription = info.contentDescription?.toString().orEmpty(),
             tooltip = info.tooltipText?.toString().orEmpty(),
             hint = info.hintText?.toString().orEmpty(),
+            preserveInput = ChatTargets.isEntry(pkg, resource),
         )
         val rect = Rect()
         info.getBoundsInScreen(rect)
@@ -419,13 +465,13 @@ class SkyfallAccessibilityService : AccessibilityService() {
             windowId = info.windowId,
             scrollable = info.isScrollable,
             visible = info.isVisibleToUser,
-            packageName = info.packageName?.toString().orEmpty(),
+            packageName = pkg,
             selected = info.isSelected,
             checked = info.isChecked,
             focused = info.isFocused,
             checkable = info.isCheckable,
             bounds = Bounds(rect.left, rect.top, rect.right, rect.bottom),
-            resourceId = info.viewIdResourceName?.substringAfterLast('/').orEmpty(),
+            resourceId = resource,
             children = children,
         )
     }
